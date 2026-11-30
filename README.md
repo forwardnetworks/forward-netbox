@@ -1,3 +1,10 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/forwardnetworks/forward-netbox/main/docs/brand/forward-labs.svg">
+    <img src="https://raw.githubusercontent.com/forwardnetworks/forward-netbox/main/docs/brand/forward-labs-light.svg" alt="Forward Labs" width="260">
+  </picture>
+</p>
+
 # Forward Integration for NetBox
 
 **Forward Integration for NetBox** (`forward_netbox`) is a NetBox plugin that syncs Forward Networks inventory into NetBox.
@@ -7,7 +14,7 @@
 
 ## Status
 
-- **Support model:** field integration reference — **not** an officially
+- **Support model:** Forward Labs reference integration — **not** an officially
   supported Forward Networks product.
 - **Requires:** NetBox `4.7.x`, `netbox-branching` `1.2.x`; Forward `26.6`
   baseline for async NQE (full matrix in
@@ -242,7 +249,7 @@ The `3.0.19` release requires NetBox `4.7.x` (tested on `4.7.4`) and `netbox-bra
 
 ## Support
 
-This is a **field integration** maintained by a Forward Networks SE — a reference
+This is a **Forward Labs integration** maintained by a Forward Networks SE — a reference
 integration, **not an officially supported Forward Networks product**, provided
 as-is with no SLA. Supported NetBox and `netbox-branching` versions are listed in
 the Release Compatibility table above; fixes target the latest released version.

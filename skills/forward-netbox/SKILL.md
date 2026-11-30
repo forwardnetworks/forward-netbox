@@ -16,7 +16,7 @@ license: MIT
 addresses, MAC addresses, inventory items, modules, cables, plus optional integrations
 (lifecycle/CVE data, routing) when those plugins are installed.
 
-It is a **field integration reference**, not an officially supported Forward Networks
+It is a **Forward Labs reference integration**, not an officially supported Forward Networks
 product.
 
 > **Check the installed version before trusting any specific behaviour here.** This plugin
