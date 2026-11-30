@@ -263,7 +263,7 @@ The `3.0.19` release requires NetBox `4.7.x` (tested on `4.7.4`) and `netbox-bra
 
 ## Support
 
-This production-stable field integration is maintained without an SLA. The
+This production-stable Forward Labs integration is maintained without an SLA. The
 release compatibility table is the supported runtime contract; 2.6 requires
 NetBox 4.6.5 and `netbox-branching` 1.1.1. Report defects through the repository
 issue templates and security issues through the private process in
