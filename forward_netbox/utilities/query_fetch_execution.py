@@ -16,13 +16,27 @@ from django.db import DatabaseError
 from django.utils.text import slugify
 from rq.timeouts import JobTimeoutException
 
+from ..choices import FORWARD_VMWARE_MODELS
 from ..choices import ForwardApplyEngineChoices
 from ..choices import ForwardDiffFallbackModeChoices
 from ..exceptions import ForwardClientError
 from ..exceptions import ForwardConnectivityError
 from ..exceptions import ForwardFetchBudgetExceededError
 from ..exceptions import ForwardQueryError
-from .apply_engine import apply_engine_decision_for
+from ..ports.apply_engine_selection import apply_engine_decision_for
+from ..ports.forward_api import build_device_tag_scope_where
+from ..ports.forward_api import build_endpoint_device_eligibility_where
+from ..ports.forward_api import build_endpoint_tag_scope_where
+from ..ports.forward_api import DEFAULT_QUERY_FETCH_CONCURRENCY
+from ..ports.forward_api import get_latest_processed_snapshot
+from ..ports.forward_api import get_snapshot_data_file_hashes
+from ..ports.forward_api import get_snapshot_metrics
+from ..ports.forward_api import get_snapshots
+from ..ports.forward_api import LATEST_COLLECTED_SNAPSHOT
+from ..ports.forward_api import LATEST_PROCESSED_SNAPSHOT
+from ..ports.forward_api import MAX_QUERY_FETCH_CONCURRENCY
+from ..ports.forward_api import run_nqe_diff
+from ..ports.forward_api import run_nqe_query
 from .branch_budget import BranchPlanItem
 from .branch_budget import BranchWorkload
 from .branch_budget import DEVICE_SHARD_MODELS
@@ -46,25 +60,13 @@ from .diagnostics import SITE_RULES_CUSTOM_MAP_REASON
 from .diagnostics import SITE_RULES_MODELS
 from .diagnostics import SITE_RULES_NOT_DECLARED_REASON
 from .diagnostics import SITE_RULES_REQUIRE_DIFF_REASON
-from .forward_api import build_device_tag_scope_where
-from .forward_api import build_endpoint_device_eligibility_where
-from .forward_api import build_endpoint_tag_scope_where
-from .forward_api import DEFAULT_QUERY_FETCH_CONCURRENCY
-from .forward_api import get_latest_processed_snapshot
-from .forward_api import get_snapshot_data_file_hashes
-from .forward_api import get_snapshot_metrics
-from .forward_api import get_snapshots
-from .forward_api import LATEST_COLLECTED_SNAPSHOT
-from .forward_api import LATEST_PROCESSED_SNAPSHOT
-from .forward_api import MAX_QUERY_FETCH_CONCURRENCY
-from .forward_api import run_nqe_diff
-from .forward_api import run_nqe_query
 from .full_removal_reconciliation import coalesce_identity
 from .full_removal_reconciliation import compute_full_removals
 from .full_removal_reconciliation import network_complete_removals
 from .full_removal_reconciliation import previous_full_rows
 from .full_removal_reconciliation import prune_removals_allowed
 from .full_removal_reconciliation import RemovalReconciliationRefused
+from .kubernetes_pod_rows import KUBERNETES_POD_COLUMN
 from .model_contracts import architecture_default_coalesce_fields_for_model
 from .netbox_type_matching import match_existing_types_split
 from .query_diagnostics import (
@@ -103,8 +105,11 @@ from .query_registry import get_query_specs
 from .query_registry import missing_query_specs_message
 from .query_registry import only_legacy_safe_default_parameters
 from .query_registry import QuerySpec
+from .query_registry import read_compiled_builtin_query_source
 from .query_registry import resolve_query_specs_for_client
 from .query_registry import SHARD_QUERY_PARAMETER_NAME
+from .row_devices import _extract_device_names
+from .row_devices import _row_device_names
 from .site_tag import normalize_site_rules
 from .site_tag import query_site_rules
 from .site_tag import site_name_nqe
@@ -112,8 +117,18 @@ from .site_tag import site_tag_nqe_let
 from .site_tag import SiteRuleError
 from .site_tag import with_site_rules
 from .sync import ForwardSyncRunner
+from .sync_contracts import default_coalesce_fields_for_model
 from .sync_contracts import validate_row_shape_for_model
 from .sync_facade import effective_scope_endpoints_by_include_tags
+from .sync_kubernetes import sync_kubernetes_enabled
+from .sync_kubernetes_fetch import fetch_kubernetes
+from .sync_kubernetes_fetch import KUBERNETES_QUERY_NAME
+from .sync_kubernetes_fetch import KUBERNETES_WORKLOAD_MODEL
+from .sync_vmware import plan_vmware
+from .sync_vmware import vmware_result_measured
+from .sync_vmware_fetch import vmware_changes
+from .sync_vmware_fetch import vmware_failed_summary
+from .sync_vmware_fetch import vmware_summary
 from .tier3_reducers import contributor_target_key
 from .tier3_reducers import diff_normalized_model_rows
 from .tier3_reducers import is_tier3_reducer
@@ -272,6 +287,19 @@ def _custom_maps_without_site_rules(model_string, specs, context):
     ]
 
 
+def _without_vmware_models(model_strings):
+    """The models that run as per-map jobs: every one but the VMware models.
+
+    The VMware models are fed by `_fetch_vmware_workloads`, which reads their
+    maps together and only when the source's `sync_vmware` switch is on.
+    """
+    return [
+        model_string
+        for model_string in model_strings
+        if model_string not in FORWARD_VMWARE_MODELS
+    ]
+
+
 def _without_site_rules(parameters):
     return {
         key: value
@@ -310,6 +338,11 @@ class ForwardQueryContext:
     # Broad MIB-2-only endpoint import. False keeps endpoint import limited to
     # recognized Avocent/Opengear console servers.
     sync_generic_endpoints: bool = False
+    # Opt-in: sync VMware hosts, clusters and virtual machines (sync_vmware.py).
+    sync_vmware: bool = False
+    # Opt-in: sync Kubernetes nodes and clusters (sync_kubernetes.py). Not part
+    # of the scope fingerprint: it changes no fetched row.
+    sync_kubernetes: bool = False
     # Opt-in: endpoints must also carry the device include tags (default: the
     # include scope narrows modeled devices only; exclude tags always apply).
     scope_endpoints_by_include_tags: bool = False
@@ -338,6 +371,8 @@ class ForwardQueryContext:
             "apply_device_scope_tags": self.apply_device_scope_tags,
             "sync_endpoints": self.sync_endpoints,
             "sync_generic_endpoints": self.sync_generic_endpoints,
+            "sync_vmware": self.sync_vmware,
+            "sync_kubernetes": self.sync_kubernetes,
             "scope_endpoints_by_include_tags": self.scope_endpoints_by_include_tags,
             "site_rules": self.site_rules,
             "scoped_device_count": len(self.scoped_device_names),
@@ -348,49 +383,6 @@ class ForwardQueryContext:
                 str(k): list(v) for k, v in self.scoped_matched_tags.items()
             },
         }
-
-
-def _extract_device_names(value: Any) -> set[str]:
-    names: set[str] = set()
-    if isinstance(value, str):
-        candidate = value.strip()
-        if candidate:
-            names.add(candidate)
-        return names
-    if isinstance(value, dict):
-        nested_name = value.get("name")
-        if isinstance(nested_name, str) and nested_name.strip():
-            names.add(nested_name.strip())
-        return names
-    if isinstance(value, list):
-        for item in value:
-            names.update(_extract_device_names(item))
-    return names
-
-
-_DEVICE_FIELD_NAMES = {
-    "device",
-    "device_name",
-    "peer_device",
-    "local_device",
-    "remote_device",
-    "a_device",
-    "z_device",
-    "a_device_name",
-    "z_device_name",
-}
-
-_PRIMARY_SCOPE_DEVICE_FIELD_BY_MODEL = {
-    "netbox_routing.bgppeer": "device",
-    "netbox_routing.bgpaddressfamily": "device",
-    "netbox_routing.bgppeeraddressfamily": "device",
-    "netbox_routing.ospfinstance": "device",
-    "netbox_routing.ospfarea": "device",
-    "netbox_routing.ospfinterface": "device",
-    "netbox_peering_manager.peeringsession": "device",
-    "netbox_dlm.devicesoftware": "name",
-    "netbox_dlm.vulnerability": "name",
-}
 
 
 # Routing policy catalogues: one definition (a prefix list, community list or
@@ -428,25 +420,6 @@ def _catalogue_definitions_in_scope(rows, scoped_devices):
     return {
         name for name, holders in holders_by_name.items() if holders & scoped_devices
     }
-
-
-def _row_device_names(model_string: str, row: dict[str, Any]) -> set[str]:
-    names: set[str] = set()
-    if model_string == "dcim.device":
-        device_name = str(row.get("name") or "").strip()
-        if device_name:
-            names.add(device_name)
-        return names
-    primary_field = _PRIMARY_SCOPE_DEVICE_FIELD_BY_MODEL.get(model_string)
-    if primary_field:
-        return _extract_device_names(row.get(primary_field))
-    for key, value in row.items():
-        key_lower = str(key).lower()
-        if key_lower in _DEVICE_FIELD_NAMES:
-            names.update(_extract_device_names(value))
-        elif key_lower.endswith("_device"):
-            names.update(_extract_device_names(value))
-    return names
 
 
 def _row_site_names(row: dict[str, Any]) -> set[str]:
@@ -538,6 +511,7 @@ class ForwardQueryFetcher:
         self.model_results: list[ForwardModelResult] = []
         self._failed_model_results: dict[str, ForwardModelResult] = {}
         self._resolved_specs_cache: dict[str, list[Any]] = {}
+        self._complete_result = False
         self._incremental_baseline_cache: dict[tuple[Any, ...], Any] = {}
         self._query_path_resolution_cache: dict[str, dict[str, Any]] = {}
         self._resolved_context_cache: dict[tuple[Any, ...], ForwardQueryContext] = {}
@@ -606,6 +580,8 @@ class ForwardQueryFetcher:
         apply_device_scope_tags = bool(source_parameters.get("apply_device_scope_tags"))
         sync_endpoints = bool(source_parameters.get("sync_endpoints"))
         sync_generic_endpoints = bool(source_parameters.get("sync_generic_endpoints"))
+        sync_vmware = bool(source_parameters.get("sync_vmware"))
+        sync_kubernetes = sync_kubernetes_enabled(source_parameters)
         scope_endpoints_by_include_tags = effective_scope_endpoints_by_include_tags(
             source_parameters
         )
@@ -628,6 +604,8 @@ class ForwardQueryFetcher:
             apply_device_scope_tags,
             sync_endpoints,
             sync_generic_endpoints,
+            sync_vmware,
+            sync_kubernetes,
             scope_endpoints_by_include_tags,
             tuple((rule["kind"], rule["pattern"], rule["site"]) for rule in site_rules),
         )
@@ -688,6 +666,8 @@ class ForwardQueryFetcher:
             apply_device_scope_tags=apply_device_scope_tags,
             sync_endpoints=sync_endpoints,
             sync_generic_endpoints=sync_generic_endpoints,
+            sync_vmware=sync_vmware,
+            sync_kubernetes=sync_kubernetes,
             scope_endpoints_by_include_tags=scope_endpoints_by_include_tags,
             scoped_device_names=scoped_device_names,
             scoped_site_names=scoped_site_names,
@@ -1079,10 +1059,8 @@ class ForwardQueryFetcher:
         unsupported version. Skip it before query execution so health reporting
         and runtime behavior enforce the same registry decision.
         """
-        from .plugin_integrations.registry import (
-            integration_capability,
-            optional_integration_for_model,
-        )
+        from ..ports.plugin_integrations import integration_capability
+        from ..ports.plugin_integrations import optional_integration_for_model
 
         kept = []
         capabilities = {}
@@ -1109,8 +1087,10 @@ class ForwardQueryFetcher:
 
     def _query_jobs(self, context: ForwardQueryContext, *, model_strings=None):
         jobs = []
-        enabled_models = self._drop_unavailable_integration_models(
-            list(model_strings or self.sync.get_model_strings())
+        enabled_models = _without_vmware_models(
+            self._drop_unavailable_integration_models(
+                list(model_strings or self.sync.get_model_strings())
+            )
         )
         resolved_specs, spec_errors = self._resolve_specs_for_models(
             model_strings=enabled_models,
@@ -1177,7 +1157,17 @@ class ForwardQueryFetcher:
         shard_scope=None,
         include_diagnostics,
         capture_comparison_rows=False,
+        complete_result=False,
     ) -> list[BranchWorkload]:
+        """Fetch the workloads to apply, narrowed to what changed.
+
+        ``complete_result`` returns each map's whole current result instead, for
+        a caller that reads absence as evidence: no diff, no row dropped as
+        unchanged or unappliable, and nothing read into or written to the saved
+        workload state. A map that could not answer is a failure in
+        ``model_results``, as on any fetch.
+        """
+        self._complete_result = complete_result
         workloads = []
         self.model_results = list(self._failed_model_results.values())
         jobs = self._build_workload_jobs(
@@ -1189,8 +1179,18 @@ class ForwardQueryFetcher:
         # query-path resolution errors). Refresh the seeded failure results so
         # they are always visible in model_results even when no workload job ran.
         self.model_results = list(self._failed_model_results.values())
+        # The opt-in VMware models never run as per-map jobs (they are dropped
+        # from the job list); one step reads their maps together.
+        vmware_workloads = self._fetch_vmware_workloads(
+            context,
+            model_strings=model_strings,
+            shard_scope=shard_scope,
+            complete_result=complete_result,
+        )
         if not jobs:
-            return workloads
+            return vmware_workloads + self._fetch_kubernetes_workloads(
+                context, shard_scope=shard_scope, complete_result=complete_result
+            )
         self.logger.log_info(
             f"Fetching workload rows for {len(jobs)} query map job(s)."
         )
@@ -1224,6 +1224,9 @@ class ForwardQueryFetcher:
             self.model_results.append(model_result)
             if workload is not None:
                 workloads.append(workload)
+        workloads.extend(vmware_workloads)
+        if complete_result:
+            return workloads
         existing_cable_ids_by_endpoint = self._existing_cable_ids_by_endpoint(workloads)
         workloads, normalization_summaries = normalize_dependency_workloads(
             workloads,
@@ -1263,11 +1266,265 @@ class ForwardQueryFetcher:
                 self.comparison_rows_by_model.setdefault(
                     workload.model_string, []
                 ).extend(workload.upsert_rows or [])
+        # A device row without the pod column came from a published copy of
+        # the device query older than the shipped one (the Kubernetes card says
+        # so). Read before the delta, which may drop every row.
+        published_older = any(
+            KUBERNETES_POD_COLUMN not in row
+            for workload in workloads
+            if workload.model_string == "dcim.device"
+            for row in (workload.upsert_rows or [])[:1]
+        )
         workloads, self.pending_workload_states, state_summaries = (
             apply_durable_workload_deltas(self.sync, workloads)
         )
         self._record_durable_workload_state_summaries(state_summaries)
+        # After the durable delta: the Kubernetes rows are not Forward map rows
+        # and keep no workload state, so a run without them never reads their
+        # absence as a removal.
+        workloads.extend(
+            self._fetch_kubernetes_workloads(
+                context,
+                shard_scope=shard_scope,
+                complete_result=complete_result,
+                published_older=published_older,
+            )
+        )
         return workloads
+
+    def _fetch_kubernetes_workloads(
+        self,
+        context: ForwardQueryContext,
+        *,
+        shard_scope=None,
+        complete_result=False,
+        published_older=False,
+    ) -> list[BranchWorkload]:
+        """The opt-in Kubernetes step's rows (`sync_kubernetes_fetch`), or none.
+
+        Only on an ordinary whole-network fetch with the source's switch on. The
+        rows ride the `virtualization.cluster` workload, applied after the
+        device sync's devices; they add no model result.
+        """
+        if (
+            complete_result
+            or shard_scope
+            or not getattr(context, "sync_kubernetes", False)
+        ):
+            return []
+        result = fetch_kubernetes(self, context, published_older=published_older)
+        if result is None:
+            return []
+        upserts, deletes, summary = result
+        if not upserts and not deletes:
+            return []
+        return [
+            BranchWorkload(
+                model_string=KUBERNETES_WORKLOAD_MODEL,
+                label=f"{KUBERNETES_WORKLOAD_MODEL} (Kubernetes)",
+                upsert_rows=list(upserts),
+                delete_rows=list(deletes),
+                sync_mode="full",
+                coalesce_fields=[["kind", "name"]],
+                query_name=KUBERNETES_QUERY_NAME,
+                execution_mode="query",
+                execution_value="forward_kubernetes_nodes.nqe",
+                query_runtime_ms=summary.get("runtime_ms"),
+                **self._apply_engine_result_fields(KUBERNETES_WORKLOAD_MODEL),
+            )
+        ]
+
+    def _fetch_vmware_workloads(
+        self,
+        context: ForwardQueryContext,
+        *,
+        model_strings=None,
+        shard_scope=None,
+        complete_result=False,
+    ) -> list[BranchWorkload]:
+        """The opt-in VMware sync's workloads, or none.
+
+        Runs only with the source's `sync_vmware` switch on, on an ordinary
+        whole-network fetch (not a shard re-fetch and not a complete-result
+        audit, which read absence as evidence and must not see the pending-only
+        rows this returns). Every VMware map runs in full and the rows are
+        planned together (`plan_vmware`), because a virtual machine's cluster
+        depends on how many vCenters the whole result holds. If any map fails,
+        nothing is written and nothing removed: each enabled VMware model gets a
+        failure result instead.
+        """
+        if complete_result or shard_scope or not getattr(context, "sync_vmware", False):
+            return []
+        requested = list(model_strings or self.sync.get_model_strings())
+        enabled = [model for model in FORWARD_VMWARE_MODELS if model in requested]
+        if not enabled:
+            return []
+        started = time.monotonic()
+        specs_by_model = {}
+        rows_by_model = {}
+        keys_by_model = {}
+        try:
+            executed = {}
+            for model_string in FORWARD_VMWARE_MODELS:
+                specs = self._resolved_specs_for_model(
+                    model_string=model_string, maps=context.maps
+                )
+                if not specs:
+                    raise ForwardQueryError(
+                        self._missing_query_specs_message(model_string)
+                    )
+                specs_by_model[model_string] = specs
+                model_rows = []
+                for spec in specs:
+                    parameters = self._query_parameters_for_scope(spec, context, None)
+                    key = (
+                        spec.query,
+                        spec.run_query_id,
+                        spec.commit_id,
+                        json.dumps(parameters, sort_keys=True, default=str),
+                    )
+                    if key not in executed:
+                        executed[key] = list(
+                            self._run_nqe_query(
+                                spec=spec,
+                                context=context,
+                                parameters=parameters,
+                                fetch_all=True,
+                            )
+                            or []
+                        )
+                    model_rows.extend(executed[key])
+                    keys_by_model.setdefault(model_string, []).append(key)
+                rows_by_model[model_string] = model_rows
+            # The hosts become NetBox devices, so their query is part of the
+            # complete result: if it fails, nothing VMware is written or removed.
+            host_rows = self._run_vmware_hosts_query(context)
+        except JobTimeoutException:
+            raise
+        except Exception as exc:  # noqa: BLE001 - recorded per model below
+            runtime_ms = round((time.monotonic() - started) * 1000, 2)
+            for model_string in enabled:
+                specs = specs_by_model.get(model_string) or [None]
+                self.model_results.append(
+                    self._failure_result(
+                        context,
+                        model_string,
+                        specs[0],
+                        exc,
+                        sync_mode="full",
+                        runtime_ms=runtime_ms,
+                    )
+                )
+            context.snapshot_info["vmware"] = vmware_failed_summary(
+                failure_reason(exc) or "unrecognized-fetch-failure"
+            )
+            self.logger.log_warning(
+                "The VMware sync could not read its Forward queries "
+                f"({_safe_exception_summary(exc)}). Nothing VMware is written or "
+                "removed this run.",
+                obj=self.sync,
+            )
+            return []
+        plan = plan_vmware(
+            enabled=True,
+            cluster_rows=rows_by_model["virtualization.cluster"],
+            host_rows=host_rows,
+            vm_rows=rows_by_model["virtualization.virtualmachine"],
+            # The shipped interface map runs the VM query itself; pass its rows
+            # separately only when it ran another query, so the same row is
+            # neither planned nor counted twice.
+            interface_rows=(
+                None
+                if set(keys_by_model.get("virtualization.vminterface", ()))
+                == set(keys_by_model.get("virtualization.virtualmachine", ()))
+                else rows_by_model["virtualization.vminterface"]
+            ),
+        )
+        # Measured: every map answered in full above and every VMware row came
+        # from a device Forward collected completely. The switch is on, or this
+        # step would not be running. Only this sync's own objects are compared.
+        upserts, deletes, counts = vmware_changes(
+            plan,
+            enabled,
+            complete=vmware_result_measured(plan, queries_answered=True),
+            sync_id=self.sync.pk,
+        )
+        summary = vmware_summary(plan, upserts, deletes, counts)
+        context.snapshot_info["vmware"] = summary
+        runtime_ms = round((time.monotonic() - started) * 1000, 2)
+        message = ", ".join(f"{key}={value}" for key, value in summary.items())
+        self.logger.log_info(f"VMware sync plan: {message}.", obj=self.sync)
+        workloads = []
+        for model_string in enabled:
+            spec = specs_by_model[model_string][0]
+            upsert_rows = list(upserts.get(model_string) or [])
+            delete_rows = list(deletes.get(model_string) or [])
+            engine_fields = self._apply_engine_result_fields(model_string)
+            self.model_results.append(
+                ForwardModelResult(
+                    model_string=model_string,
+                    query_name=spec.query_name,
+                    execution_mode=spec.execution_mode,
+                    execution_value=spec.execution_value,
+                    sync_mode="full",
+                    # Forward's rows, not the planned objects: a VM that
+                    # cannot be placed is still a row Forward returned, so the
+                    # row-shrink and zero-row guards see what Forward said.
+                    # The hosts ride on the cluster model, so their rows count
+                    # there too.
+                    row_count=len(rows_by_model[model_string])
+                    + (
+                        len(host_rows)
+                        if model_string == "virtualization.cluster"
+                        else 0
+                    ),
+                    delete_count=len(delete_rows),
+                    runtime_ms=runtime_ms,
+                    snapshot_id=context.snapshot_id,
+                    diagnostics=[{"name": "vmware_summary", "message": message}],
+                    **engine_fields,
+                )
+            )
+            if not upsert_rows and not delete_rows:
+                continue
+            workloads.append(
+                BranchWorkload(
+                    model_string=model_string,
+                    label=model_string,
+                    upsert_rows=upsert_rows,
+                    delete_rows=delete_rows,
+                    sync_mode="full",
+                    coalesce_fields=default_coalesce_fields_for_model(model_string),
+                    query_name=spec.query_name,
+                    execution_mode=spec.execution_mode,
+                    execution_value=spec.execution_value,
+                    query_runtime_ms=runtime_ms,
+                    **engine_fields,
+                )
+            )
+        return workloads
+
+    def _run_vmware_hosts_query(self, context: ForwardQueryContext):
+        """The ESXi host rows, with the site the device sync derives for each.
+
+        The bundled hosts query is not a map: it runs as shipped, with the
+        source's site rules, so a host's site follows the same rules as the
+        device sync's rows. A failure raises, failing the VMware step.
+        """
+        return list(
+            run_nqe_query(
+                self.client,
+                query=read_compiled_builtin_query_source("forward_vmware_hosts.nqe"),
+                network_id=context.network_id,
+                snapshot_id=context.snapshot_id,
+                parameters={
+                    SHARD_QUERY_PARAMETER_NAME: [],
+                    SITE_RULES_PARAMETER_NAME: query_site_rules(context.site_rules),
+                },
+                fetch_all=True,
+            )
+            or []
+        )
 
     def _existing_cable_ids_by_endpoint(self, workloads):
         cable_device_names = {
@@ -1540,6 +1797,11 @@ class ForwardQueryFetcher:
     def _require_diff_execution(self) -> bool:
         return self._diff_fallback_mode() == ForwardDiffFallbackModeChoices.REQUIRE_DIFF
 
+    def _requires_diff_for_fetch(self) -> bool:
+        # `Require diff` governs what a sync may run. A complete result is never
+        # a diff.
+        return not self._complete_result and self._require_diff_execution()
+
     def _custom_map_site_rules_refusal(self, model_string, uncovered):
         """Log a custom map's refusal in full and value-free, and return the error.
 
@@ -1570,8 +1832,10 @@ class ForwardQueryFetcher:
     ):
         jobs = []
         contract_preflight_blocked = False
-        enabled_models = self._drop_unavailable_integration_models(
-            list(model_strings or self.sync.get_model_strings())
+        enabled_models = _without_vmware_models(
+            self._drop_unavailable_integration_models(
+                list(model_strings or self.sync.get_model_strings())
+            )
         )
         resolved_specs, spec_errors = self._resolve_specs_for_models(
             model_strings=enabled_models,
@@ -1636,7 +1900,7 @@ class ForwardQueryFetcher:
                         SITE_RULES_PARAMETER_NAME in (spec.parameters or {})
                         for spec in effective_specs
                     )
-                    and self._require_diff_execution()
+                    and self._requires_diff_for_fetch()
                 ):
                     # The diff revisions cannot carry the rules, so rules need a full
                     # fetch, and `Require diff` refuses one: both cannot be honoured.
@@ -1710,7 +1974,7 @@ class ForwardQueryFetcher:
                         + contract_reason_hint(unsafe_full_contract.full_reason_code)
                     )
                 self._register_expected_contributor_contracts(model_contract)
-                if self._require_diff_execution() and not model_contract.diff_eligible:
+                if self._requires_diff_for_fetch() and not model_contract.diff_eligible:
                     raise ForwardQueryError(
                         "Diff execution is required, but the resolved execution "
                         f"contract for {model_string} is full-only "
@@ -1721,10 +1985,10 @@ class ForwardQueryFetcher:
                         context,
                         model_contract,
                     )
-                    if model_contract.diff_eligible
+                    if model_contract.diff_eligible and not self._complete_result
                     else None
                 )
-                if self._require_diff_execution() and baseline is None:
+                if self._requires_diff_for_fetch() and baseline is None:
                     raise ForwardQueryError(
                         "Diff execution is required, but no compatible baseline "
                         f"with complete contract and before-scope provenance exists "
@@ -2268,6 +2532,8 @@ class ForwardQueryFetcher:
                         coalesce_fields,
                         shard_scope=shard_scope,
                         deadline=deadline,
+                        skip_full_run_removals=self._complete_result,
+                        force_full_path=self._complete_result,
                     )
                 )
                 if validate_rows:

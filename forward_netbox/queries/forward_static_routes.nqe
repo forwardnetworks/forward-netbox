@@ -13,6 +13,8 @@
  * cannot read are counted and skipped, never guessed.
  */
 
+import "netbox_utilities";
+
 globalRegex = re`^(?<family>ip|ipv6) route (?:vrf (?<vrf>\S+) )?(?<args>.*)$`;
 vrfContextRegex = re`^vrf context (?<vrf>\S+)$`;
 contextRouteRegex = re`^(?<family>ip|ipv6) route (?<args>.*)$`;
@@ -40,6 +42,7 @@ let contextRows =
    select {vrf: context.data.vrf, family: m.data.family, args: m.data.args})
 foreach route in globalRows + contextRows
 select distinct {
+  kubernetes_pod: isKubernetesPod(device),
   device: device.name,
   os: toString(device.platform.os),
   vrf: route.vrf,

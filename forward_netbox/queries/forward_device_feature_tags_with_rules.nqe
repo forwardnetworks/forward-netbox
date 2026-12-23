@@ -8,6 +8,8 @@
  * operator-selected tags — with no tags selected it emits only rule-derived tags.
  */
 
+import "netbox_utilities";
+
 @query
 f(forward_netbox_shard_keys: List<String>, sync_device_tags: List<String>) =
 foreach device in network.devices
@@ -35,6 +37,7 @@ foreach row in (
     where rule.feature == "bgp"
     where isPresent(protocol.bgp)
     select distinct {
+      kubernetes_pod: isKubernetesPod(device),
       device: device.name,
       tag: rule.tag,
       tag_slug: rule.tag_slug,
@@ -48,6 +51,7 @@ foreach row in (
     foreach tag in device.tagNames
     where tag in sync_device_tags
     select distinct {
+      kubernetes_pod: isKubernetesPod(device),
       device: device.name,
       tag: tag,
       tag_slug: replaceRegexMatches(

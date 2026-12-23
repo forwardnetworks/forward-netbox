@@ -1,7 +1,8 @@
 from django.core.exceptions import ObjectDoesNotExist
 
-from ..exceptions import ForwardDependencySkipError
-from ..exceptions import ForwardSyncDataError
+from ..ports.exceptions import ForwardDependencySkipError
+from ..ports.exceptions import ForwardSyncDataError
+from ..ports.tenancy import tenant_scope
 from .sync_primitives import forget_lookup_object
 
 
@@ -92,6 +93,7 @@ def delete_dcim_cable(runner, row):
     cable = lookup_cable_between(runner, interface, remote_interface)
     if cable is None:
         return False
+    tenant_scope.get().guard_delete(runner.sync, cable)
     cable.delete()
     forget_cable_between(runner, interface, remote_interface)
     forget_lookup_object(runner, interface)

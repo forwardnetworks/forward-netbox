@@ -5,7 +5,6 @@
 import heapq
 import re
 from datetime import datetime
-from datetime import timedelta
 from datetime import timezone as dt_timezone
 
 from dcim.models import Device
@@ -14,26 +13,35 @@ from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from rq.timeouts import JobTimeoutException
 
+from . import tenant_scope
+from ..choices import FORWARD_VMWARE_TAG_SLUG as VMWARE_TAG_SLUG
+from ..ports.forward_api import build_device_tag_scope_where
+from ..ports.forward_api import build_endpoint_device_eligibility_where
+from ..ports.forward_api import build_endpoint_tag_scope_where
+from ..ports.forward_api import get_classic_device_collection
+from ..ports.forward_api import get_configured_device_tags
+from ..ports.forward_api import run_nqe_query
+from .absence_quarantine import absence_quarantine_thresholds
+from .absence_quarantine import partition_quarantined_orphans
+from .absence_quarantine import SAMPLE_LIMIT
+from .absence_quarantine import SCOPE_SHRINK_REFUSAL_FLOOR
+from .absence_quarantine import SCOPE_SHRINK_REFUSAL_RATIO
 from .bulk_delete import lock_related_writes_for_delete
-from .forward_api import build_device_tag_scope_where
-from .forward_api import build_endpoint_device_eligibility_where
-from .forward_api import build_endpoint_tag_scope_where
-from .forward_api import get_classic_device_collection
-from .forward_api import get_configured_device_tags
-from .forward_api import run_nqe_query
 from .json_safe import json_safe_value
+from .kubernetes_pod_rows import is_kubernetes_pod_row
+from .kubernetes_pod_rows import KUBERNETES_POD_NQE
 from .post_sync import current_post_sync_snapshot
+from .routing_owners import SITE_RELABEL_RELEASABLE_ROUTING_MODELS
 from .site_tag import normalize_site_rules
 from .site_tag import query_site_rules
 from .site_tag import site_name_nqe
+from .site_tag import site_slug
 from .site_tag import site_tag_nqe_let
 from .site_tag import SiteRuleError
 from .site_tag import summarize_site_rule_matches
 from .site_tag import with_site_rules
 from .sync_facade import device_tag_scope
 from .sync_facade import effective_scope_endpoints_by_include_tags
-
-SAMPLE_LIMIT = 25
 
 # Forward renders a failed collection result as
 # ``DeviceSnapshotResult.collectionFailed(DeviceCollectionError.AUTHENTICATION_FAILED)``.
@@ -127,45 +135,6 @@ UNCOVERED_TAG_DESCRIPTION = (
 )
 
 
-# How long an absence must persist before the prune is allowed to believe it.
-#
-# A device disabled in Forward is absent from `network.devices` and from the REST
-# inventory alike, so the plugin cannot tell "disabled for a maintenance window"
-# from "decommissioned". The deletion is permanent; the disabling usually is not.
-# Both thresholds must be met, because either alone is defeated by a plausible
-# sync schedule: three runs is three hours on an hourly sync, and 72 hours is one
-# confirmation on a weekly one. Requiring both means at least three confirmations
-# AND at least three days, whatever the schedule.
-DEFAULT_PRUNE_ABSENCE_RUNS = 3
-DEFAULT_PRUNE_ABSENCE_HOURS = 72
-
-
-def absence_quarantine_thresholds(sync) -> tuple:
-    """Resolve (runs, hours) for this sync, falling back to the defaults.
-
-    Source parameters, not plugin settings, so an operator changes them in the
-    same form as the prune toggle itself rather than on a shell.
-    """
-    parameters = getattr(getattr(sync, "source", None), "parameters", None) or {}
-
-    def _positive_int(key, default):
-        raw = parameters.get(key)
-        if raw is None or raw == "":
-            return default
-        try:
-            value = int(raw)
-        except (TypeError, ValueError):
-            return default
-        # A negative or non-numeric override must not silently disable the
-        # quarantine; zero is a deliberate "no delay" and is honoured.
-        return value if value >= 0 else default
-
-    return (
-        _positive_int("device_tag_prune_absence_runs", DEFAULT_PRUNE_ABSENCE_RUNS),
-        _positive_int("device_tag_prune_absence_hours", DEFAULT_PRUNE_ABSENCE_HOURS),
-    )
-
-
 def record_device_absence(
     sync, out_of_scope_pks, *, uncovered_pks=(), snapshot_id=""
 ) -> dict:
@@ -248,63 +217,6 @@ def record_device_absence(
     }
 
 
-def partition_quarantined_orphans(sync, orphan_pks) -> dict:
-    """Split orphans into those past the quarantine and those still inside it.
-
-    Fails closed: an orphan with no absence row at all is held, not released. A
-    device we have never recorded as absent has, by this table's reckoning, been
-    absent for zero confirmed runs.
-    """
-    from ..models import ForwardDeviceAbsence
-
-    candidate_ids = list(orphan_pks or ())
-    required_runs, required_hours = absence_quarantine_thresholds(sync)
-    if not candidate_ids:
-        return {
-            "eligible_pks": [],
-            "held_pks": [],
-            "required_runs": required_runs,
-            "required_hours": required_hours,
-        }
-    if not required_runs and not required_hours:
-        # Both thresholds zeroed is an operator saying "no quarantine", and it
-        # has to mean that. Falling through would hold everything forever
-        # instead, because the fail-closed branch below holds any orphan with no
-        # absence row - which, with no quarantine ever recorded, is all of them.
-        return {
-            "eligible_pks": list(candidate_ids),
-            "held_pks": [],
-            "required_runs": required_runs,
-            "required_hours": required_hours,
-        }
-    cutoff = timezone.now() - timedelta(hours=required_hours)
-    rows = {
-        device_id: (runs, first_absent_at)
-        for device_id, runs, first_absent_at in ForwardDeviceAbsence.objects.filter(
-            sync=sync,
-            device_id__in=candidate_ids,
-        ).values_list("device_id", "consecutive_absent_runs", "first_absent_at")
-    }
-    eligible = []
-    held = []
-    for device_id in candidate_ids:
-        row = rows.get(device_id)
-        if row is None:
-            held.append(device_id)
-            continue
-        runs, first_absent_at = row
-        if runs >= required_runs and first_absent_at <= cutoff:
-            eligible.append(device_id)
-        else:
-            held.append(device_id)
-    return {
-        "eligible_pks": eligible,
-        "held_pks": held,
-        "required_runs": required_runs,
-        "required_hours": required_hours,
-    }
-
-
 def _quarantine_summary(sync, out_of_scope_pks) -> dict:
     """Report-shaped view of the quarantine, for the panel and the audit command."""
     partition = partition_quarantined_orphans(sync, out_of_scope_pks)
@@ -326,6 +238,13 @@ def _forward_device_sites(sync, *, snapshot_id=None):
     `locationName` is not that answer: it matched none of a real estate's
     sites. Read-only; a failure yields no sites, and a caller then knows
     nothing about sites rather than something wrong.
+
+    The fetch asks for the complete result. The sync's own fetch is narrowed to
+    what changed since the last merge, so after any merged sync it returned no
+    rows, or only the devices a newer snapshot changed, and every other site
+    Forward uses read as unused. A map that failed leaves the rest partial: its
+    sites are still returned (they only keep sites) but the source says the map
+    is not available, so nothing reads the list as complete.
     """
     from dcim.models import Site
 
@@ -341,6 +260,11 @@ def _forward_device_sites(sync, *, snapshot_id=None):
             model_strings=["dcim.device"],
             validate_rows=False,
             include_diagnostics=False,
+            complete_result=True,
+        )
+        failed = any(
+            getattr(result, "failure_count", 0)
+            for result in getattr(fetcher, "model_results", None) or ()
         )
         rows = [
             row
@@ -367,6 +291,12 @@ def _forward_device_sites(sync, *, snapshot_id=None):
         raise
     except Exception as exc:  # noqa: BLE001 - absence of an answer, reported
         return {}, {"available": False, "error": type(exc).__name__, "rows": 0}
+    if failed:
+        return sites, {
+            "available": False,
+            "error": "device_map_failed",
+            "rows": len(rows),
+        }
     if not rows:
         return {}, {"available": False, "error": "no_device_map_rows", "rows": 0}
     return sites, {"available": True, "error": "", "rows": len(rows)}
@@ -500,33 +430,41 @@ def compute_scope_reconciliation(sync, *, snapshot_id=None) -> dict:
         "  collectionTime: device.snapshotInfo.collectionTime,",
         "  backfillTime: device.snapshotInfo.backfillTime,",
         "  tagNames: device.tagNames,",
+        # A Kubernetes pod: listed by Forward, never a NetBox device, so neither missing
+        # nor an orphan.
+        "  kubernetes_pod: isKubernetesPod(device),",
     ]
     if site_rules:
         # The site is named by the shared helpers and the rules arrive as a declared
         # parameter, never written into the text.
-        query = with_site_rules(
-            "\n".join(
-                [
-                    "foreach device in network.devices",
-                    "where device.platform.vendor != Vendor.FORWARD_CUSTOM",
-                    *scope_where,
-                    # The lowest-ranked rule that matches, or 0: the Scope page
-                    # counts what each rule places from this, so a match is defined
-                    # once, by NQE.
-                    "let rule_rank = siteRuleRank(site_rules, device.tagNames, "
-                    'if isPresent(device.locationName) then device.locationName else "")',
-                    *select_lines,
-                    "  siteRuleRank: if isPresent(rule_rank) then rule_rank else 0,",
-                    "  location: siteNameForRulesElse(site_rules, device.tagNames, "
-                    'if isPresent(device.locationName) then device.locationName else "", "")',
-                    "}",
-                ]
+        query = (
+            KUBERNETES_POD_NQE
+            + "\n"
+            + with_site_rules(
+                "\n".join(
+                    [
+                        "foreach device in network.devices",
+                        "where device.platform.vendor != Vendor.FORWARD_CUSTOM",
+                        *scope_where,
+                        # The lowest-ranked rule that matches, or 0: the Scope page
+                        # counts what each rule places from this, so a match is defined
+                        # once, by NQE.
+                        "let rule_rank = siteRuleRank(site_rules, device.tagNames, "
+                        'if isPresent(device.locationName) then device.locationName else "")',
+                        *select_lines,
+                        "  siteRuleRank: if isPresent(rule_rank) then rule_rank else 0,",
+                        "  location: siteNameForRulesElse(site_rules, device.tagNames, "
+                        'if isPresent(device.locationName) then device.locationName else "", "")',
+                        "}",
+                    ]
+                )
             )
         )
         query_parameters = {"site_rules": query_site_rules(site_rules)}
     else:
         query = "\n".join(
             [
+                KUBERNETES_POD_NQE,
                 "foreach device in network.devices",
                 "where device.platform.vendor != Vendor.FORWARD_CUSTOM",
                 *scope_where,
@@ -563,10 +501,13 @@ def compute_scope_reconciliation(sync, *, snapshot_id=None) -> dict:
     device_tagged_names = set()
     device_completed_names = set()
     forward_site_slugs = set()
+    kubernetes_pod_names = set()
     for row in rows:
         name = str(row.get("name") or "").strip()
         if not name:
             continue
+        if is_kubernetes_pod_row(row):
+            kubernetes_pod_names.add(name)
         device_tagged_names.add(name)
         row_by_name[name] = row
         matched_tags = sorted(
@@ -580,9 +521,12 @@ def compute_scope_reconciliation(sync, *, snapshot_id=None) -> dict:
             device_completed_names.add(name)
         loc = str(row.get("location") or "").strip()
         if loc:
-            sl = _slugify(loc)
-            if sl:
-                forward_site_slugs.add(sl)
+            # A sync names a location's site with the shared NQE `slugify`
+            # (`site_tag.site_slug`); Django's form is kept too, as stored
+            # reports and earlier sites used it, which only widens what is kept.
+            for sl in (site_slug(loc), _slugify(loc)):
+                if sl:
+                    forward_site_slugs.add(sl)
     backfilled_names = device_tagged_names - device_completed_names
     tagged_names = device_tagged_names | endpoint_names
     completed_names = device_completed_names | endpoint_names
@@ -590,7 +534,16 @@ def compute_scope_reconciliation(sync, *, snapshot_id=None) -> dict:
 
     netbox_names = set()
     netbox_device_name_by_pk = {}
-    for device_id, name in Device.objects.values_list("pk", "name"):
+    # ESXi host devices the VMware sync made (tag `forward-vmware`) are that
+    # step's own, never in Forward's device rows: not unclaimed, not prunable.
+    # Only the source's tenant: the report and every prune built on it name
+    # and offer these devices.
+    scope = tenant_scope.scope_for(sync)
+    for device_id, name in (
+        tenant_scope.visible(scope, Device.objects.all())
+        .exclude(tags__slug=VMWARE_TAG_SLUG)
+        .values_list("pk", "name")
+    ):
         name = (name or "").strip()
         if not name:
             continue
@@ -628,7 +581,8 @@ def compute_scope_reconciliation(sync, *, snapshot_id=None) -> dict:
     previously_managed = sorted(managed_by_id.items())
     previously_managed_names = {name for _, name in previously_managed}
     present_backfilled = netbox_names & backfilled_names
-    missing_in_netbox = completed_names - netbox_names
+    # A pod is never synced, so it is not missing; it is counted on its own.
+    missing_in_netbox = completed_names - netbox_names - kubernetes_pod_names
     missing_scope_tag_targets = set(matched_include_tags_by_name) - netbox_names
     present_scope_tags_by_name = {
         name: tag_names
@@ -665,9 +619,9 @@ def compute_scope_reconciliation(sync, *, snapshot_id=None) -> dict:
     # (the `_`-prefixed entries below are stripped before the job is stored).
     # Names are customer data in a job payload; keys are not.
     present_backfilled_pks = list(
-        Device.objects.filter(name__in=sorted(present_backfilled)).values_list(
-            "pk", flat=True
-        )
+        tenant_scope.visible(scope, Device.objects.all())
+        .filter(name__in=sorted(present_backfilled))
+        .values_list("pk", flat=True)
     )
 
     unmanaged, owned_untagged_names = _unmanaged_device_summary(
@@ -844,18 +798,18 @@ def compute_scope_reconciliation(sync, *, snapshot_id=None) -> dict:
 
     # Compute empty orphan sites for the preview (current DB state; prune re-queries
     # after device deletion so sites that become empty then are also removed).
-    from dcim.models import Site
-
     forward_site_pks = {pk for pks in forward_sites.values() for pk in pks}
-    if forward_site_pks or forward_site_slugs:
-        occupied_site_ids = _occupied_site_ids()
-        # The device map's own site answer when it is available; the
-        # location-derived slugs only when it is not.
-        candidates = (
-            Site.objects.exclude(pk__in=forward_site_pks)
-            if forward_site_pks
-            else Site.objects.exclude(slug__in=forward_site_slugs)
+    # The same gate as `prune_orphan_sites`, so the preview lists only what the
+    # prune would delete.
+    sites_known = forward_site_source.get("available") or _no_device_map_by_design(
+        sync, forward_site_source
+    )
+    if sites_known and (forward_site_pks or forward_site_slugs):
+        candidates = tenant_scope.visible(
+            tenant_scope.scope_for(sync),
+            _orphan_site_candidates(forward_site_pks, forward_site_slugs),
         )
+        occupied_site_ids = _occupied_site_ids(candidates.values_list("pk", flat=True))
         empty_orphan_sites = list(
             candidates.exclude(pk__in=occupied_site_ids)
             .values_list("name", flat=True)
@@ -886,6 +840,7 @@ def compute_scope_reconciliation(sync, *, snapshot_id=None) -> dict:
         "forward_previously_managed": len(previously_managed_names),
         "netbox_empty_orphan_site_count": len(empty_orphan_sites),
         "forward_missing_in_netbox": len(missing_in_netbox),
+        "forward_kubernetes_pods_not_synced": len(kubernetes_pod_names),
         "scope_tag_targets_missing_in_netbox": len(missing_scope_tag_targets),
         "backfilled_reason_breakdown": reason_breakdown,
         # Absence is what defines an orphan, so which KIND of absence is the
@@ -905,10 +860,18 @@ def compute_scope_reconciliation(sync, *, snapshot_id=None) -> dict:
         # and values are primary keys only. This is what proves which copy of
         # a site-relabel duplicate is the stale one.
         "forward_site_id_by_device_pk": forward_site_id_by_device_pk,
+        # Every site Forward uses: the device map's sites (pks) and the slugs of
+        # the devices' Forward locations. The full sets Prune orphans uses, stored
+        # so a later reader (the site-move page and jobs) excludes the same sites.
+        "forward_site_ids": sorted(forward_site_pks),
+        "forward_site_slugs": sorted(forward_site_slugs),
         "forward_site_ambiguous_device_ids": forward_site_ambiguous_ids,
         "forward_site_source": forward_site_source,
+        # Counted only from a complete device map: a partial one would call every
+        # device it lacks unplaced.
         "site_mismatch": _site_mismatch_summary(
-            netbox_device_name_by_pk, forward_sites
+            netbox_device_name_by_pk,
+            forward_sites if forward_site_source.get("available") else {},
         ),
         # "Carries neither include tag" covers two opposite situations. Orphans
         # can read zero while hundreds of devices are untagged, because a device
@@ -1521,20 +1484,6 @@ class ScopeShrinkGuardError(RuntimeError):
     """
 
 
-# A prune deleting more than this share of what the sync previously claimed is
-# treated as a scope fault rather than attrition. Real decommissioning arrives
-# in small batches; a query returning half the fleet does not.
-SCOPE_SHRINK_REFUSAL_RATIO = 0.25
-
-# ...but only once the absolute count is past what an operator can read. A
-# ratio over small numbers is noise - three orphans out of eight claimed is
-# 38% and means nothing - and a guard that fires on a lab or a small sync is a
-# guard that gets switched off. `SAMPLE_LIMIT` is the natural line: at or below
-# it the report shows every orphan by name, so the blast radius is reviewable
-# by eye and the ratio adds nothing.
-SCOPE_SHRINK_REFUSAL_FLOOR = SAMPLE_LIMIT
-
-
 def _require_survivable_scope_shrink(report, *, allow_scope_shrink):
     previously_managed = int(report.get("forward_previously_managed") or 0)
     # Devices, not distinct names: two out-of-scope devices can share a name
@@ -1683,8 +1632,8 @@ def _release_routing_rows_owned_by(device, selected_ids):
     (`device_cascade_delete.release_routing_rows`): a row that belongs to a
     device that stays is never removed. Returns ``(released, refused)``.
     """
-    from .device_cascade_delete import is_releasable_routing_row
-    from .device_cascade_delete import owning_device_ids
+    from .routing_owners import is_releasable_routing_row
+    from .routing_owners import owning_device_ids
 
     selected = set(selected_ids)
     cache = {}
@@ -1698,8 +1647,18 @@ def _release_routing_rows_owned_by(device, selected_ids):
     return _release_routing_rows_protecting(device, releasable=releasable)
 
 
+# The tag on everything the Kubernetes step makes (`sync_kubernetes`), named
+# rather than imported, as stale_row_cleanup does.
+_KUBERNETES_TAG_SLUG = "forward-kubernetes"
+
+
 def _delete_prunable_devices(
-    sync, device_pks, *, release_routing=True, protected_by_device=None
+    sync,
+    device_pks,
+    *,
+    release_routing=True,
+    protected_by_device=None,
+    unmanaged=False,
 ):
     """Delete devices, releasing ownership first and respecting PROTECT.
 
@@ -1722,7 +1681,15 @@ def _delete_prunable_devices(
     pruned_device_ids = []
     protected_tally = {}
     ownership_blocked_ids = set()
-    pending_device_ids = set(device_pks)
+    # Backstop for every prune: a VMware ESXi host device, or a device the Kubernetes
+    # step tagged, is never deleted here, whatever selected it. Only their own steps
+    # remove what they made.
+    pending_device_ids = set(device_pks) - set(
+        Device.objects.filter(
+            pk__in=list(device_pks),
+            tags__slug__in=[VMWARE_TAG_SLUG, _KUBERNETES_TAG_SLUG],
+        ).values_list("pk", flat=True)
+    )
     while pending_device_ids:
         ordered_device_ids, cyclic_device_ids = _prunable_device_order(
             pending_device_ids
@@ -1771,6 +1738,12 @@ def _delete_prunable_devices(
                             # protects it: undo the release, ownership
                             # included, and report what refused.
                             raise _PruneRefused(refused_rows)
+                    # The one tenant check every device prune passes. An unmanaged
+                    # device predates the sync, so it has no creation to prove.
+                    if device is not None and tenant_scope.delete_refusal(
+                        sync, device, require_proof=not unmanaged
+                    ):
+                        raise _PruneRefused({"held_by_tenant_or_unproven": 1})
                     deleted, _ = Device.objects.filter(pk=device_id).delete()
                     deleted_total += deleted
                     pruned_device_ids.append(device_id)
@@ -1797,12 +1770,34 @@ def _delete_prunable_devices(
     return pruned_device_ids, deleted_total, protected_tally, ownership_blocked_ids
 
 
+def _permitted_device_pks(user, device_pks, action="delete"):
+    """``device_pks`` that ``user``'s object permissions allow ``action`` on.
+
+    All of them when no user asked (a management or system call).
+    """
+    if user is None:
+        return list(device_pks)
+    allowed = set(
+        Device.objects.restrict(user, action)
+        .filter(pk__in=list(device_pks))
+        .values_list("pk", flat=True)
+    )
+    return [pk for pk in device_pks if pk in allowed]
+
+
+def _with_permission_refusals(result, count):
+    if count:
+        result["permission_refused_device_count"] = count
+    return result
+
+
 def prune_orphan_devices(
     sync,
     *,
     report=None,
     allow_scope_shrink=False,
     include_quarantined=False,
+    user=None,
 ) -> dict:
     """Delete NetBox devices not present in the sync's Forward scope.
 
@@ -1874,12 +1869,18 @@ def prune_orphan_devices(
     # is exactly the shape this prune deletes. Excluded here so the operator
     # chooses via the merge action, not a prune that runs before they get to.
     orphan_pks = _exclude_site_relabel_pending_pks(sync, orphan_pks)
+    candidate_count = len(orphan_pks)
+    orphan_pks = _permitted_device_pks(user, orphan_pks)
+    refused_count = candidate_count - len(orphan_pks)
     if not orphan_pks:
         required_runs, required_hours = absence_quarantine_thresholds(sync)
-        return _prune_result(
-            out_of_scope_sample=orphans[:SAMPLE_LIMIT],
-            required_runs=required_runs,
-            required_hours=required_hours,
+        return _with_permission_refusals(
+            _prune_result(
+                out_of_scope_sample=orphans[:SAMPLE_LIMIT],
+                required_runs=required_runs,
+                required_hours=required_hours,
+            ),
+            refused_count,
         )
     partition = partition_quarantined_orphans(sync, orphan_pks)
     held_device_count = len(partition["held_pks"])
@@ -1892,9 +1893,12 @@ def prune_orphan_devices(
         "overridden_device_count": held_device_count if include_quarantined else 0,
     }
     if not orphan_pks:
-        return _prune_result(
-            out_of_scope_sample=orphans[:SAMPLE_LIMIT],
-            **quarantine_counts,
+        return _with_permission_refusals(
+            _prune_result(
+                out_of_scope_sample=orphans[:SAMPLE_LIMIT],
+                **quarantine_counts,
+            ),
+            refused_count,
         )
     (
         pruned_device_ids,
@@ -1914,7 +1918,7 @@ def prune_orphan_devices(
     )
     if protected_tally:
         result["protected_by_model"] = protected_tally
-    return result
+    return _with_permission_refusals(result, refused_count)
 
 
 def _require_survivable_uncovered_shrink(sync, absent_pks, *, allow_scope_shrink):
@@ -1959,6 +1963,7 @@ def prune_uncovered_devices(
     allow_scope_shrink=False,
     include_quarantined=False,
     restrict_to_device_pks=None,
+    user=None,
 ) -> dict:
     """Delete devices this sync created that Forward no longer reports at all.
 
@@ -2093,11 +2098,17 @@ def prune_uncovered_devices(
             ):
                 restricted_refusals["held"].append(pk)
         eligible_pks = [pk for pk in eligible_pks if pk in wanted]
+    candidate_count = len(eligible_pks)
+    eligible_pks = _permitted_device_pks(user, eligible_pks)
+    refused_count = candidate_count - len(eligible_pks)
     if not eligible_pks:
-        return _prune_result(
-            out_of_scope_sample=sorted(absent_names)[:SAMPLE_LIMIT],
-            restricted_refusals=restricted_refusals,
-            **quarantine_counts,
+        return _with_permission_refusals(
+            _prune_result(
+                out_of_scope_sample=sorted(absent_names)[:SAMPLE_LIMIT],
+                restricted_refusals=restricted_refusals,
+                **quarantine_counts,
+            ),
+            refused_count,
         )
 
     (
@@ -2125,7 +2136,7 @@ def prune_uncovered_devices(
     # nothing. The operator needs the model to act on it.
     if protected_tally:
         result["protected_by_model"] = protected_tally
-    return result
+    return _with_permission_refusals(result, refused_count)
 
 
 def _require_single_forward_network(sync):
@@ -2308,6 +2319,7 @@ def prune_unmanaged_devices(
         # device they protect is otherwise refused and reported per device.
         release_routing=bool(release_routing),
         protected_by_device=protected_by_device,
+        unmanaged=True,
     )
     result = dict(empty)
     result.update(
@@ -2339,7 +2351,7 @@ def summarize_held_devices(protected_by_device, *, option_was_on=False) -> dict:
     option on. A device still held after that is not one the option frees (a
     routing row it shares with a device that stays, say), so none count as freed.
     """
-    from .device_cascade_delete import is_releasable_routing_row
+    from .routing_owners import is_releasable_routing_row
 
     freed = 0
     needs_other = 0
@@ -2363,38 +2375,49 @@ def summarize_held_devices(protected_by_device, *, option_was_on=False) -> dict:
     }
 
 
-def _occupied_site_ids() -> set:
-    """Site PKs referenced by ANY related object (FK), across every relation.
+def _occupied_site_ids(site_pks=None) -> set:
+    """The sites among ``site_pks`` (every site when None) that anything points at.
 
-    A site is "truly empty" only when nothing points to it. We union the site
-    foreign keys of every reverse relation (devices, racks, prefixes, VLANs, VMs,
-    power panels, locations, clusters, wireless LANs, circuit/cable terminations,
-    …) rather than just devices+racks. This matters for two reasons NetBox's own
-    FK ``on_delete`` rules impose:
-      * PROTECT (Device, Rack, PowerPanel, VLAN, VirtualMachine) — deleting a site
-        that still has one of these raises ``ProtectedError``.
-      * CASCADE (Prefix, Location, Cluster, WirelessLAN, CircuitTermination) —
-        deleting the site would silently destroy those children.
-    Either way such a site is not "truly empty" and must be kept. Many-to-many
-    relations (e.g. ConfigContext.sites) do not pin a site and are skipped.
+    The site-move report's own check, so Prune orphans
+    keeps exactly the sites that report lists: every foreign key and one-to-one
+    (devices, racks, prefixes, VLANs, locations, clusters, …, and the change-policy
+    rule's hidden relation), every many-to-many scope (a config context or a
+    change-validation policy that names the site would otherwise lose it, and a scope
+    left empty applies to everything), every generic relation a person made (a
+    journal entry, a contact) and every object custom field. NetBox's PROTECT rules
+    would refuse some of these deletes; its CASCADE rules would silently take the
+    rest with the site. Rows that only record or index a site (change history, tags,
+    the search index) do not keep it. See `site_move_leftovers._references`.
     """
     from dcim.models import Site
 
-    occupied = set()
-    for rel in Site._meta.related_objects:
-        if rel.many_to_many:
-            continue
-        attname = rel.field.attname  # e.g. "site_id" / "_site_id"
-        occupied.update(
-            rel.related_model.objects.exclude(**{attname: None}).values_list(
-                attname, flat=True
-            )
-        )
-    occupied.discard(None)
-    return occupied
+    from .site_move_leftovers import referenced_site_pks
+
+    if site_pks is None:
+        site_pks = Site.objects.values_list("pk", flat=True)
+    return referenced_site_pks(list(site_pks))
 
 
-def prune_orphan_sites(sync, *, report=None) -> dict:
+def _no_device_map_by_design(sync, source):
+    """True for a sync that does not sync devices: its device map has no rows
+    because there is none, not because Forward failed to answer. Its sites have
+    always been kept by the Forward location slugs alone, and still are."""
+    return source.get("error") == "no_device_map_rows" and (
+        "dcim.device" not in set(sync.get_model_strings())
+    )
+
+
+def _site_prune_refusal(source):
+    """The sentence a prune job stores when it looks at no site."""
+    error = str(source.get("error") or "unavailable")
+    return (
+        "No site was pruned: the sync's device map did not answer in full "
+        f"({error}), so the sites Forward still uses are not known. Run Scope "
+        "Reconciliation again once the device map answers."
+    )
+
+
+def prune_orphan_sites(sync, *, report=None, user=None) -> dict:
     """Delete truly-empty NetBox sites absent from the sync's Forward location scope.
 
     Only removes sites that nothing references (no devices, racks, prefixes, VLANs,
@@ -2416,16 +2439,32 @@ def prune_orphan_sites(sync, *, report=None) -> dict:
         raise EmptyForwardScopeError(
             "Forward scope returned 0 devices; refusing site prune."
         )
+    source = report.get("forward_site_source")
+    if (
+        isinstance(source, dict)
+        and not source.get("available")
+        and not _no_device_map_by_design(sync, source)
+    ):
+        # The sync's device map did not answer in full (a map failed, it raised,
+        # or it returned no row while Forward lists devices). The location
+        # slugs alone, or part of the map, miss sites Forward still uses, so no
+        # site is looked at. A report without the key (made before the map was
+        # read) keeps the slug-only behaviour it always had.
+        return {
+            "pruned_site_count": 0,
+            "pruned_site_object_count": 0,
+            "skipped": 0,
+            "site_prune_refused": _site_prune_refusal(source),
+        }
     forward_site_pks = report.get("_forward_site_pks") or set()
     forward_site_slugs = report.get("_forward_site_slugs") or set()
     if not forward_site_pks and not forward_site_slugs:
         return {"pruned_site_count": 0, "pruned_site_object_count": 0, "skipped": 0}
-    occupied_site_ids = _occupied_site_ids()
-    candidates = (
-        Site.objects.exclude(pk__in=forward_site_pks)
-        if forward_site_pks
-        else Site.objects.exclude(slug__in=forward_site_slugs)
-    )
+    candidates = _orphan_site_candidates(forward_site_pks, forward_site_slugs)
+    if user is not None:
+        candidates = candidates.restrict(user, "delete")
+    candidates = tenant_scope.visible(tenant_scope.scope_for(sync), candidates)
+    occupied_site_ids = _occupied_site_ids(candidates.values_list("pk", flat=True))
     prunable_pks = list(
         candidates.exclude(pk__in=occupied_site_ids).values_list("pk", flat=True)
     )
@@ -2435,6 +2474,10 @@ def prune_orphan_sites(sync, *, report=None) -> dict:
     pruned_objects = 0
     skipped = 0
     for pk in prunable_pks:
+        # A site taken over from the operator is never the sync's to delete.
+        if tenant_scope.adopted(Site(pk=pk)):
+            skipped += 1
+            continue
         try:
             with transaction.atomic():
                 deleted, _ = Site.objects.filter(pk=pk).delete()
@@ -2795,6 +2838,7 @@ SITE_RELABEL_HOLD_SITE_NEITHER = "forward_site_matches_neither_device"
 SITE_RELABEL_HOLD_IDENTITY_OTHER = "identity_binds_another_device"
 SITE_RELABEL_HOLD_MANUAL_OBJECTS = "newer_device_has_protecting_references"
 SITE_RELABEL_HOLD_MORE_THAN_TWO = "more_than_two_devices_share_this_name"
+_SITE_RELABEL_HOLD_MAP_UNAVAILABLE = "forward_device_map_unavailable"
 
 # What each hold means to an operator, and the one thing to do about it.
 SITE_RELABEL_HOLD_REMEDIES = {
@@ -2828,6 +2872,11 @@ SITE_RELABEL_HOLD_REMEDIES = {
     ),
     SITE_RELABEL_HOLD_MORE_THAN_TWO: (
         "three or more devices share this name - resolve by hand"
+    ),
+    _SITE_RELABEL_HOLD_MAP_UNAVAILABLE: (
+        "the sync's device map did not answer in full when Scope Reconciliation "
+        "last ran, so which copy is current is not proven - refresh Scope "
+        "Reconciliation once the device map answers"
     ),
 }
 
@@ -2886,10 +2935,13 @@ def site_relabel_pairs(sync, *, check_protecting=True):
     from django.db.models.functions import Lower
 
     from ..models import ForwardDeviceIdentity
-    from .bulk_merge import describe_protecting_references
+    from ..ports.branch_merge import describe_protecting_references
 
+    scope = tenant_scope.scope_for(sync)
     duplicated_lnames = list(
-        Device.objects.annotate(_lname=Lower("name"))
+        tenant_scope.visible(scope, Device.objects.all())
+        .exclude(tags__slug=VMWARE_TAG_SLUG)
+        .annotate(_lname=Lower("name"))
         .values("_lname")
         .annotate(_n=Count("id"))
         .filter(_n__gte=2)
@@ -2910,10 +2962,16 @@ def site_relabel_pairs(sync, *, check_protecting=True):
     has_site_report = isinstance(report, dict) and (
         "forward_site_id_by_device_pk" in report
     )
+    # A device map that did not answer in full proves nothing about which copy
+    # is current: its rows are only part of Forward's answer.
+    source = report.get("forward_site_source") if isinstance(report, dict) else None
+    map_unavailable = isinstance(source, dict) and not source.get("available")
 
     devices_by_lname = defaultdict(list)
     for device in (
-        Device.objects.annotate(_lname=Lower("name"))
+        tenant_scope.visible(scope, Device.objects.all())
+        .exclude(tags__slug=VMWARE_TAG_SLUG)
+        .annotate(_lname=Lower("name"))
         .filter(_lname__in=duplicated_lnames)
         .order_by("created", "pk")
     ):
@@ -2951,6 +3009,9 @@ def site_relabel_pairs(sync, *, check_protecting=True):
             continue
         if not has_site_report:
             hold(SITE_RELABEL_HOLD_NO_REPORT, devices)
+            continue
+        if map_unavailable:
+            hold(_SITE_RELABEL_HOLD_MAP_UNAVAILABLE, devices)
             continue
         if generated_at is None or any(
             device.created and device.created > generated_at for device in devices
@@ -3042,27 +3103,6 @@ def site_relabel_held_by_reason(report) -> list:
     ]
 
 
-# The only rows the duplicate repair deletes on its own to free the newer
-# device: routing rows the sync itself builds per device, which the next sync
-# rebuilds against the surviving device. Anything else that protects the newer
-# device still refuses the delete. Pinned by tests in both directions.
-SITE_RELABEL_RELEASABLE_ROUTING_MODELS = frozenset(
-    {
-        "netbox_routing.bgppeeraddressfamily",
-        "netbox_routing.bgppeer",
-        "netbox_routing.bgpscope",
-        # Built per scope by the sync; PROTECTs its BGPScope, so a scope that
-        # still has one could not be released and refused the device delete.
-        "netbox_routing.bgpaddressfamily",
-        "netbox_routing.bgprouter",
-        "netbox_routing.ospfinterface",
-        "netbox_routing.ospfinstance",
-        # Built from a BGPPeer this sync owns, one-to-one, PROTECTing it - so
-        # deleting an allowlisted BGPPeer that still has a session fails
-        # unless this is released first too. See `_delete_releasable_object`.
-        "netbox_peering_manager.peeringsession",
-    }
-)
 SITE_RELABEL_ROUTING_RELEASE_ROUNDS = 6
 
 
@@ -3173,7 +3213,7 @@ def _detach_addresses_foreign_routing_holds(device, selected_ids, using=None):
     from dcim.models import Interface
     from django.contrib.contenttypes.models import ContentType
 
-    from .device_cascade_delete import owning_device_ids
+    from .routing_owners import owning_device_ids
 
     interface_type = ContentType.objects.get_for_model(Interface)
     own_interfaces = set(
@@ -3239,7 +3279,7 @@ def _release_routing_rows_protecting(device, releasable=None, using=None):
     return released, {"unresolved_after_rounds": 1}
 
 
-def merge_site_relabel_duplicates(sync, *, pairs=None):
+def merge_site_relabel_duplicates(sync, *, pairs=None, user=None):
     """Repair existing site-relabel duplicate pairs: keep the older device.
 
     For each pair: delete the newer device (its cascade takes the interfaces
@@ -3281,7 +3321,9 @@ def merge_site_relabel_duplicates(sync, *, pairs=None):
     if candidate_pairs:
         touched = len(candidate_pairs) * 2
         if touched > SITE_RELABEL_PAIR_FRACTION_FLOOR:
-            total_devices = Device.objects.count()
+            total_devices = tenant_scope.visible(
+                tenant_scope.scope_for(sync), Device.objects.all()
+            ).count()
             if (
                 total_devices
                 and touched > total_devices * SITE_RELABEL_MAX_PAIR_FRACTION
@@ -3293,10 +3335,26 @@ def merge_site_relabel_duplicates(sync, *, pairs=None):
                     "once."
                 )
 
+    from .routing_owners import owning_device_ids
+
     merged = []
     failed = []
     runner_shim = SimpleNamespace(sync=sync, logger=None)
     for pair in candidate_pairs:
+        # The newer copy is deleted and the older one moved, each only as far
+        # as the asking user's object permissions go.
+        if not (
+            _permitted_device_pks(user, [pair["newer_pk"]])
+            and _permitted_device_pks(user, [pair["older_pk"]], "change")
+        ):
+            failed.append(
+                {
+                    "older_pk": pair["older_pk"],
+                    "newer_pk": pair["newer_pk"],
+                    "reason": "not_permitted",
+                }
+            )
+            continue
         try:
             with transaction.atomic():
                 older = Device.objects.select_for_update().get(pk=pair["older_pk"])
@@ -3304,6 +3362,18 @@ def merge_site_relabel_duplicates(sync, *, pairs=None):
                 if older.site_id == newer.site_id:
                     # Already converged (a previous partial run, or a
                     # concurrent sync already moved it) - nothing to do.
+                    continue
+                if any(
+                    tenant_scope.delete_refusal(sync, row, require_proof=False)
+                    for row in (older, newer)
+                ):
+                    failed.append(
+                        {
+                            "older_pk": older.pk,
+                            "newer_pk": newer.pk,
+                            "reason": "held_by_another_owner",
+                        }
+                    )
                     continue
                 target_site_id = pair["forward_site_id"]
                 if target_site_id not in (older.site_id, newer.site_id):
@@ -3327,7 +3397,11 @@ def merge_site_relabel_duplicates(sync, *, pairs=None):
                     .first()
                 ) or older.name
                 released_routing, refused_routing = _release_routing_rows_protecting(
-                    newer
+                    newer,
+                    releasable=lambda row: (
+                        _site_relabel_releasable(row)
+                        and not tenant_scope.devices_held(sync, owning_device_ids(row))
+                    ),
                 )
                 if refused_routing:
                     failed.append(
@@ -3393,4 +3467,55 @@ def merge_site_relabel_duplicates(sync, *, pairs=None):
         "failed_count": len(failed),
         "failed_pairs": failed,
         "held_count": len(report["held"]),
+    }
+
+
+def _orphan_site_candidates(forward_site_pks, forward_site_slugs):
+    """Sites Forward does not use: neither a device-map site nor a location slug,
+    and no NetBox device stands at them.
+
+    The site-move removal's rule (`site_move_leftovers.unused_sites`), so the two
+    agree; the site-move report still lists a site holding a device. Prune orphans and its preview used to take the device map's sites alone
+    whenever it had any, so a live site Forward knew only by a device's location
+    could be pruned; it is kept now.
+    """
+    from .site_move_leftovers import unused_sites
+
+    return unused_sites(forward_site_pks, forward_site_slugs)
+
+
+def site_move_scope_report(sync):
+    """The sites Forward still uses, read from the newest stored scope report.
+
+    Reads only: no Forward call. The stored `forward_site_ids` and
+    `forward_site_slugs` are the full sets Prune orphans uses. A sync with no
+    stored report, one stored before the report carried those lists, or one whose
+    device map could not be read (`forward_site_source.available` False) names no
+    sites, so nothing is a candidate rather than guessing which sites are unused;
+    `_refresh_needed` then tells the page to ask for a new Scope Reconciliation.
+    (`forward_site_id_by_device_pk` is not that set: it holds only devices whose
+    name is duplicated.) The site-move module takes this as an argument instead
+    of importing this module.
+    """
+    _job, payload, generated_at, _error = latest_scope_report(sync)
+    payload = payload if isinstance(payload, dict) else {}
+    has_lists = "forward_site_ids" in payload or "forward_site_slugs" in payload
+    source = payload.get("forward_site_source")
+    if isinstance(source, dict) and source.get("available") is False:
+        # The device map could not be read: the location slugs alone miss every
+        # site a rule or a failed collection puts devices at, so name no site.
+        has_lists = False
+        payload = {}
+    site_pks = set()
+    for pk in payload.get("forward_site_ids") or ():
+        try:
+            site_pks.add(int(pk))
+        except (TypeError, ValueError):
+            continue
+    slugs = {str(slug) for slug in payload.get("forward_site_slugs") or () if slug}
+    return {
+        "_forward_site_pks": site_pks,
+        "_forward_site_slugs": slugs,
+        "_generated_at": generated_at,
+        "_refresh_needed": not has_lists,
     }

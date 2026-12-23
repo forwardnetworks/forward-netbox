@@ -18,7 +18,7 @@ from django.db import connection
 from django.db import transaction
 from django.utils import timezone
 
-from .. import config as forward_config
+from ..ports.tenancy import tenant_scope
 from ..choices import ForwardSyncStatusChoices
 from .version_series import series_matches
 from .validated_runtime import plugin_runtime_mismatch
@@ -101,6 +101,18 @@ FAST_BASELINE_EXCLUDED_MODELS = {
     "netbox_peering_manager.peeringsession": (
         "peering sessions rely on tolerant row-level error handling the fast "
         "baseline does not provide"
+    ),
+    "virtualization.cluster": (
+        "VMware rows are planned from three queries together and written only "
+        "where the sync's ownership tag allows; no row contract proves that"
+    ),
+    "virtualization.virtualmachine": (
+        "VMware rows are planned from three queries together and written only "
+        "where the sync's ownership tag allows; no row contract proves that"
+    ),
+    "virtualization.vminterface": (
+        "VM interfaces also assign addresses, only where no other object holds "
+        "them; no row contract proves that"
     ),
 }
 FAST_BASELINE_OMITTED_EVIDENCE = (
@@ -243,7 +255,7 @@ def fast_baseline_runtime_tuple():
     return {
         "netbox": str(netbox_version or ""),
         "branching": _distribution_version("netboxlabs-netbox-branching"),
-        "forward_netbox": str(forward_config.version),
+        "forward_netbox": str(apps.get_app_config("forward_netbox").version),
         "optional_plugins": {name: _distribution_version(name) for name in optional},
         "plugin_apps": sorted(getattr(settings, "PLUGINS", ()) or ()),
     }
@@ -254,7 +266,7 @@ def _runtime_decision():
     expected = {
         "netbox_series": VALIDATED_NETBOX_SERIES,
         "branching_series": VALIDATED_BRANCHING_SERIES,
-        "forward_netbox": "3.0.19",
+        "forward_netbox": "26.12.0",
         # Each optional distribution lists every version validated against this
         # engine, not a single pin. An exact pin meant a customer upgrading one
         # optional plugin silently lost the fast baseline — no error, just a
@@ -350,6 +362,8 @@ def fast_baseline_static_decision(*, sync, workloads, model_results=None):
     parameters = dict(getattr(sync, "parameters", {}) or {})
     if not _enabled(parameters, "enable_fast_baseline_load"):
         return FastBaselineDecision(False, "disabled_by_default", {})
+    if not tenant_scope.get().fast_engines_allowed(sync):
+        return FastBaselineDecision(False, "tenant_scoped_lookups_required", {})
     if not bool(getattr(sync, "auto_merge", False)):
         return FastBaselineDecision(False, "auto_merge_required", {})
     if not _enabled(parameters, "enable_bulk_orm"):
@@ -805,10 +819,10 @@ def fast_baseline_preflight(*, sync, client=None, logger=None):
 def run_fast_baseline_load(executor, *, context, workloads, fetcher):
     """Apply one eligible baseline directly to main and finalize it durably."""
     from .branch_budget import build_branch_plan
-    from .branch_lifecycle import initialize_plan_statistics
-    from .branch_lifecycle import run_item_direct_to_main
+    from .plan_item_apply import initialize_plan_statistics
+    from .plan_item_apply import run_item_direct_to_main
     from .branching import build_branch_request
-    from .ingestion_merge import _complete_post_merge_bookkeeping
+    from .merge_flow import _complete_post_merge_bookkeeping
     from .workload_state import stage_workload_states
 
     with transaction.atomic():

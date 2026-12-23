@@ -16,7 +16,8 @@ from datetime import date
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 
-from ..exceptions import ForwardDependencySkipError
+from ..ports.exceptions import ForwardDependencySkipError
+from ..ports.tenancy import tenant_scope
 
 
 def _parse_date(value):
@@ -590,7 +591,9 @@ def delete_netbox_dlm_cve(runner, row):
     # an otherwise orphaned CVE indefinitely.
     if cve.vulnerabilities.exists():
         return False
-    cve.affected_software.clear()
+    # A refused delete must leave the row as it was.
+    if not tenant_scope.get().delete_refusal(runner.sync, cve):
+        cve.affected_software.clear()
     return runner._delete_by_coalesce(CVE, [{"cve_id": cve_id}])
 
 

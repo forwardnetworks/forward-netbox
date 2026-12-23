@@ -123,45 +123,102 @@ def _run_global_ipam(sync, client):
     return audit_global_ipam_scope(sync, client, SyncLogging(), sample_limit=25)
 
 
+def _global_ipam_reason(reason):
+    return {
+        "empty_forward_fetch": _("Forward returned no rows"),
+        "forward_fetch_failed": _("Forward did not answer for every map"),
+    }.get(reason, reason)
+
+
+def _from_earlier_version(result):
+    """Stored by a release that could compare with part of the Forward result."""
+    return "measured" not in result
+
+
+def _global_ipam_row(result):
+    measured = result.get("measured", True)
+    outcome = str(_("Measured"))
+    if _from_earlier_version(result):
+        outcome = str(_("Earlier version: run the audit again"))
+    elif not measured:
+        outcome = f"{_('Not measured')}: {_global_ipam_reason(result.get('reason'))}"
+        if result.get("detail"):
+            outcome += f" ({result['detail']})"
+    figures = [
+        result.get(key)
+        for key in (
+            "forward_rows",
+            "netbox_count",
+            "unmatchable_count",
+            "stale_count",
+        )
+    ]
+    return [
+        result.get("model"),
+        outcome,
+        *("-" if figure is None else figure for figure in figures),
+        ", ".join(map(str, result.get("stale_sample") or [])),
+    ]
+
+
 def _present_global_ipam(payload):
     results = payload.get("results") or []
-    return _sections(
-        [
+    unmeasured = [r for r in results if not r.get("measured", True)]
+    earlier_version = any(map(_from_earlier_version, results))
+    stale_objects = payload.get("total_stale")
+    # A number would read as a verdict. The support bundle keeps either text.
+    if earlier_version:
+        stale_objects = str(_("Earlier version: run the audit again"))
+    elif results and len(unmeasured) == len(results):
+        stale_objects = str(_("Not measured"))
+    summary = [
+        (
+            _("Models audited"),
+            ", ".join(payload.get("models_audited") or []) or "-",
+        ),
+        (_("Stale objects"), stale_objects),
+    ]
+    if unmeasured:
+        # Model names and reason codes only: the support bundle keeps this line.
+        summary.append(
             (
-                _("Models audited"),
-                ", ".join(payload.get("models_audited") or []) or "-",
-            ),
-            (_("Stale objects"), payload.get("total_stale")),
-        ],
+                _("Not measured"),
+                ", ".join(f"{r.get('model')} ({r.get('reason')})" for r in unmeasured),
+            )
+        )
+    remediation = ""
+    if earlier_version:
+        remediation = _(
+            "This result is from an earlier version, which could compare NetBox "
+            "with part of the Forward result and call live objects stale. Do not "
+            "act on it or on the tags it left. Run the audit again."
+        )
+    return _sections(
+        summary,
         [
             {
                 "title": _("Per model"),
                 "columns": [
                     _("Model"),
+                    _("Result"),
                     _("Forward rows"),
                     _("NetBox objects"),
                     _("Unmatchable"),
                     _("Stale"),
                     _("Sample"),
                 ],
-                "rows": [
-                    [
-                        result.get("model"),
-                        result.get("forward_rows"),
-                        result.get("netbox_count"),
-                        result.get("unmatchable_count"),
-                        result.get("stale_count"),
-                        ", ".join(map(str, result.get("stale_sample") or [])),
-                    ]
-                    for result in results
-                ],
+                "rows": [_global_ipam_row(result) for result in results],
             }
         ],
+        remediation=remediation,
         note=_(
             "Network-global IPAM (VRFs, VLANs, prefixes) is never pruned by the "
-            "sync. A stale object is one the latest Forward fetch no longer "
-            "reports; the Tag delete-eligible IPAM action marks them for "
-            "review in NetBox."
+            "sync. A stale object is one the complete Forward result of every "
+            "enabled map does not report for the devices in this sync's scope, so "
+            "an object found only on devices the device-tag filters leave out "
+            "is listed too. The Tag delete-eligible IPAM action marks stale "
+            "objects for review in NetBox. A model that is not measured has no "
+            "stale verdict, and the tag action leaves its tags unchanged."
         ),
     )
 
@@ -514,8 +571,8 @@ AUDIT_REPORTS = {
             key="global_ipam",
             title=_("Stale global IPAM"),
             description=_(
-                "VRFs, VLANs and prefixes in NetBox that the latest Forward "
-                "fetch no longer reports."
+                "VRFs, VLANs and prefixes in NetBox that the complete Forward "
+                "result does not report."
             ),
             forward_backed=True,
             job_suffix="audit stale global IPAM",

@@ -1,0 +1,118 @@
+{% extends 'generic/object.html' %}
+{% load static %}
+{% load helpers %}
+{% load i18n %}
+
+{% block title %}{{ object }} - {% trans "Site move leftovers" %}{% endblock %}
+
+{% block content %}
+<div class="row mb-3">
+  <div class="col">
+    <div class="card">
+      <h5 class="card-header">{% trans "What a site move left behind" %}</h5>
+      <div class="card-body">
+        <p class="text-muted">{% trans "Sites the newest stored Forward report does not name, and everything that still points at them. This page only reads NetBox; it changes nothing." %}{% if report.as_of %} {% blocktrans with when=report.as_of %}As of {{ when }}.{% endblocktrans %}{% endif %}</p>
+        {% if report.refresh_needed %}
+          <div class="alert alert-warning" id="site-move-refresh-needed">{% trans "The newest stored scope report does not list the sites Forward uses, so no site is offered here and no VLAN can be listed for removal." %} <a href="{% url 'plugins:forward_netbox:forwardsync_scope_reconciliation' pk=object.pk %}">{% trans "Run Scope Reconciliation" %}</a> {% trans "(Refresh on the Scope page) to store one that does." %}</div>
+        {% endif %}
+        {% if report.sites %}
+          <table class="table table-hover" id="site-move-report">
+            <thead><tr><th>{% trans "Site" %}</th><th>{% trans "Kind" %}</th><th>{% trans "Count" %}</th></tr></thead>
+            <tbody>
+              {% for site in report.sites %}
+                {% for kind in site.kinds.values %}
+                  <tr>
+                    <td>{{ site.name }}</td>
+                    <td>{{ kind.label }}</td>
+                    <td><a href="{{ kind.link }}">{{ kind.count }}</a></td>
+                  </tr>
+                {% endfor %}
+              {% endfor %}
+            </tbody>
+          </table>
+        {% else %}
+          <p>{% trans "No site the newest stored Forward report leaves out still has anything pointing at it." %}</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+<div class="row mb-3">
+  <div class="col">
+    <div class="card">
+      <h5 class="card-header">{% trans "VLANs the sync can remove" %}</h5>
+      <div class="card-body">
+        <p class="text-muted">{% trans "A VLAN is offered only when it is on a site the newest stored Forward report leaves out, a run of this sync created it, the complete current Forward result no longer has it, nothing in NetBox uses it, and you may delete it. Nothing else is deleted. Both steps run as jobs, in main, whatever branch you have selected." %}</p>
+        {% if can_remove %}
+          <form method="post" class="mb-3">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="preview">
+            <button type="submit" class="btn btn-outline-primary">{% trans "Preview removable VLANs" %}</button>
+            <small class="text-muted ms-2">{% trans "Queues a job that asks Forward for its complete result." %}</small>
+          </form>
+        {% endif %}
+        {% if running_preview %}
+          <div class="alert alert-info" role="alert">{% blocktrans with pk=running_preview.pk %}Preview job #{{ pk }} is queued or running. Reload this page when it finishes.{% endblocktrans %}</div>
+        {% endif %}
+        {% if removal %}
+          <p id="site-move-last-removal">
+            {% blocktrans with pk=removal.pk status=removal.get_status_display %}Last removal: job #{{ pk }} ({{ status }}).{% endblocktrans %}
+            {% if removal.data.refused %}{% blocktrans with reason=removal.data.refused %}Refused: {{ reason }}.{% endblocktrans %}{% endif %}
+            {% if removal.data.stopped %}{% trans "Stopped by the job timeout; the VLANs it had not reached are left in place: preview and confirm again to continue." %}{% endif %}
+            {% if removal.data.deleted is not None %}{% blocktrans with deleted=removal.data.deleted|length kept=removal.data.kept|length %}Deleted {{ deleted }}, kept {{ kept }}.{% endblocktrans %}{% endif %}
+            <a href="{{ removal.get_absolute_url }}">{% trans "Open the job" %}</a>
+          </p>
+        {% endif %}
+        {% if preview %}
+          <p class="text-muted">{% blocktrans with pk=preview.job.pk when=preview.generated_at %}Preview job #{{ pk }}, made {{ when }}.{% endblocktrans %}</p>
+          {% if preview_used_by %}
+            <div class="alert alert-secondary" role="alert" id="site-move-preview-used"><a href="{{ preview_used_by.get_absolute_url }}">{% trans "Used by removal job" %} #{{ preview_used_by.pk }}</a>. {% trans "Each VLAN below was checked again there and deleted or kept. Preview again to list what is left." %}</div>
+          {% endif %}
+          {% if not preview.complete %}
+            <div class="alert alert-warning" role="alert">{{ preview.reason }}</div>
+          {% endif %}
+          {% if preview.removable %}
+            {% if preview_used_by %}
+              <h6 class="mt-3">{% trans "VLANs this preview lists" %}</h6>
+            {% elif can_remove %}
+              <form method="post" id="site-move-confirm"
+                    {% trans 'Queue the removal of the VLANs this preview lists? Each is checked again first, and each delete is recorded under your name.' as confirm_text %}
+                    data-forward-confirm="{{ confirm_text }}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="confirm">
+                <input type="hidden" name="preview_job" value="{{ preview.job.pk }}">
+                <button type="submit" class="btn btn-danger mb-3">{% blocktrans count counter=preview.removable|length %}Delete the {{ counter }} VLAN this preview lists{% plural %}Delete the {{ counter }} VLANs this preview lists{% endblocktrans %}</button>
+              </form>
+            {% endif %}
+            <table class="table table-hover" id="site-move-removable">
+              <thead><tr><th>{% trans "VLAN" %}</th><th>{% trans "Site" %}</th></tr></thead>
+              <tbody>
+                {% for vlan in preview.removable %}
+                  <tr><td>{{ vlan.vid }}</td><td>{{ vlan.site_name }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          {% elif preview.complete %}
+            <p>{% trans "No VLAN passes every test." %}</p>
+          {% endif %}
+          {% if preview.kept %}
+            <h6 class="mt-3">{% trans "Kept, with the reason" %}</h6>
+            <table class="table table-sm" id="site-move-kept">
+              <tbody>
+                {% for vlan in preview.kept %}
+                  <tr><td>{{ vlan.vid }}</td><td>{{ vlan.site_name }}</td><td>{{ vlan.reason }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock content %}
+
+{% block javascript %}
+{{ block.super }}
+<script src="{% static 'forward_netbox/js/confirm.js' %}"></script>
+{% endblock javascript %}

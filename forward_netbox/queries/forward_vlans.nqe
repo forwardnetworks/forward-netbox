@@ -13,6 +13,7 @@ import "netbox_utilities";
 // Source 1: networkInstance.vlans — interface-associated VLANs (historical source).
 ni_vlan_rows(device_tag_include_tags: List<String>, device_tag_include_match: String, device_tag_exclude_tags: List<String>, site_rules: List<{ kind: String, pattern: String, site: String, rank: Number }>) =
   foreach device in network.devices
+  where !isKubernetesPod(device)
   where device.snapshotInfo.result == DeviceSnapshotResult.completed
   where device.platform.vendor != Vendor.FORWARD_CUSTOM
   where isEmpty(device_tag_include_tags)
@@ -39,6 +40,7 @@ ni_vlan_rows(device_tag_include_tags: List<String>, device_tag_include_match: St
 // (NetBox treats an unset untagged_vlan as VLAN 1) and is skipped.
 iface_vlan_rows(device_tag_include_tags: List<String>, device_tag_include_match: String, device_tag_exclude_tags: List<String>, site_rules: List<{ kind: String, pattern: String, site: String, rank: Number }>) =
   foreach device in network.devices
+  where !isKubernetesPod(device)
   where device.snapshotInfo.result == DeviceSnapshotResult.completed
   where device.platform.vendor != Vendor.FORWARD_CUSTOM
   where isEmpty(device_tag_include_tags)
@@ -51,6 +53,7 @@ iface_vlan_rows(device_tag_include_tags: List<String>, device_tag_include_match:
   let site_name = deviceSiteNameRules(device, site_rules)
   let site_slug = slugify(site_name)
   foreach interface in device.interfaces
+  where !isKubernetesPodLink(device, interface)
   let vlan_mode =
     if isPresent(interface.ethernet?.switchedVlan?.interfaceMode)
       then if interface.ethernet.switchedVlan.interfaceMode == VlanModeType.ACCESS then "access"

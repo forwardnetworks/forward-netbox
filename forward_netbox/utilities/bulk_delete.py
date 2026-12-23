@@ -74,7 +74,7 @@ def install_device_generic_relation_guards(*, using):
             )
             if cursor.fetchone()[0]:
                 continue
-            from .device_guard_triggers import create_trigger_sql
+            from ..ports.device_guard_triggers import create_trigger_sql
 
             # No column list: a list pins the columns and blocks NetBox's own
             # migrations from altering them (see `device_guard_triggers`).

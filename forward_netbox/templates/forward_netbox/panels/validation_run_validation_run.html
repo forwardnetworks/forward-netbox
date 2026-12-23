@@ -1,0 +1,55 @@
+{% load helpers %}
+{% load i18n %}
+<div class="card">
+  <h5 class="card-header">{% trans "Validation Run" %}</h5>
+  <div class="card-body">
+    <table class="table table-hover attr-table">
+      <tr>
+        <th scope="row">{% trans "Sync" %}</th>
+        <td><a href="{{ object.sync.get_absolute_url }}">{{ object.sync }}</a></td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Policy" %}</th>
+        <td>
+          {% if object.policy %}
+            <a href="{{ object.policy.get_absolute_url }}">{{ object.policy }}</a>
+          {% else %}
+            {{ ""|placeholder }}
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Status" %}</th>
+        <td>{{ object.get_status_display }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Allowed" %}</th>
+        <td>{{ object.allowed|yesno:"Yes,No" }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Force Allowed" %}</th>
+        <td>{{ object.override_applied|yesno:"Yes,No" }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Snapshot Selection" %}</th>
+        <td>{{ object.snapshot_selector|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Snapshot ID" %}</th>
+        <td>{{ object.snapshot_id|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Baseline Snapshot" %}</th>
+        <td>{{ object.baseline_snapshot_id|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Started" %}</th>
+        <td>{{ object.started|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Completed" %}</th>
+        <td>{{ object.completed|placeholder }}</td>
+      </tr>
+    </table>
+  </div>
+</div>

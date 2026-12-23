@@ -1,2 +1,3 @@
 recursive-include forward_netbox/templates *
 recursive-include forward_netbox/queries *
+recursive-include forward_netbox/static *

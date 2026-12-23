@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+from netbox.context import current_request
 from utilities.request import NetBoxFakeRequest
 
 
@@ -44,7 +45,18 @@ def build_branch_name(*, sync, ingestion, item):
     )
 
 
-def build_branch_request(user):
+def set_run_request(user, request_id):
+    """Make the current request carry a run's request id.
+
+    Returns the token to reset, or None when the current request already will do.
+    """
+    existing = current_request.get()
+    if existing is not None and (request_id is None or existing.id == request_id):
+        return None
+    return current_request.set(build_branch_request(user, request_id=request_id))
+
+
+def build_branch_request(user, *, request_id=None):
     if user is None:
         # Branch staging records change-logging ObjectChanges, which require a
         # request user; without one NetBox fails deep in a per-object save with an
@@ -60,7 +72,7 @@ def build_branch_request(user):
         )
     return NetBoxFakeRequest(
         {
-            "id": uuid4(),
+            "id": request_id or uuid4(),
             "user": user,
             "META": {},
             "COOKIES": {},

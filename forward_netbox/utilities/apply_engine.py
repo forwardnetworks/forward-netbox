@@ -1,7 +1,9 @@
 from dataclasses import dataclass
 
 from . import apply_engine_decision as _decision_mod
-from ..choices import ForwardApplyEngineChoices
+from ..ports.choices import ForwardApplyEngineChoices
+from ..ports.kubernetes_pod_rows import without_kubernetes_pod_rows
+from ..ports.tenancy import tenant_scope
 from .apply_engine_bulk import (
     bulk_orm_apply_simple_models as _bulk_orm_apply_simple_models_impl,
 )
@@ -45,6 +47,9 @@ class ForwardApplyEngine:
         transaction, which two separate engine calls cannot express. Every other
         engine keeps its existing two-call dispatch.
         """
+        # Kubernetes pod rows are skipped and counted here, before any engine; the
+        # column is gone from the rows that remain.
+        upsert_rows = without_kubernetes_pod_rows(runner, model_string, upsert_rows)
         if self.name == ForwardApplyEngineChoices.COPY_SQL:
             from .apply_engine_copy_sql import copy_sql_apply_plan_item
 
@@ -71,6 +76,8 @@ class ForwardApplyEngine:
             self.apply_deletes(runner, model_string, delete_rows)
 
     def apply_upserts(self, runner, model_string, rows):
+        # Every engine skips Kubernetes pod rows the same way.
+        rows = without_kubernetes_pod_rows(runner, model_string, rows)
         if self.name == ForwardApplyEngineChoices.COPY_SQL:
             return self.apply_plan_item(runner, model_string, rows, ())
         if self.name == ForwardApplyEngineChoices.BULK_ORM and model_string in (
@@ -93,6 +100,8 @@ class ForwardApplyEngine:
         if (
             self.name == ForwardApplyEngineChoices.BULK_ORM
             and model_string == "ipam.prefix"
+            # An adopted row is never deleted; only the adapter checks each one.
+            and not tenant_scope.get().any_adopted("ipam.prefix")
             and bulk_orm_delete_prefixes(runner, rows)
         ):
             return

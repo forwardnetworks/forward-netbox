@@ -6,37 +6,51 @@ from netbox.filtersets import BaseFilterSet
 from netbox.filtersets import ChangeLoggedModelFilterSet
 from netbox.filtersets import NetBoxModelFilterSet
 from netbox_branching.models import ChangeDiff
+from tenancy.models import Tenant
+from utilities.filtersets import register_filterset
 
-from .change_control.choices import ForwardChangeStateChoices
-from .change_control.choices import ForwardChangeVerdictChoices
-from .choices import ForwardDriftPolicyBaselineChoices
-from .choices import ForwardIngestionPhaseChoices
-from .choices import ForwardSourceDeploymentChoices
-from .choices import ForwardSourceStatusChoices
-from .choices import ForwardSyncStatusChoices
-from .choices import ForwardValidationStatusChoices
-from .models import ForwardChange
-from .models import ForwardChangeApprovalRule
-from .models import ForwardChangeComment
-from .models import ForwardChangeCriterion
-from .models import ForwardChangeEvidence
-from .models import ForwardChangePolicy
-from .models import ForwardChangePolicyRule
-from .models import ForwardChangeReview
-from .models import ForwardChangeValidationPolicy
-from .models import ForwardChangeValidationResult
-from .models import ForwardChangeValidationRule
-from .models import ForwardChangeValidationRun
-from .models import ForwardDeviceAnalysis
-from .models import ForwardDriftPolicy
-from .models import ForwardIngestion
-from .models import ForwardIngestionIssue
-from .models import ForwardNQEMap
-from .models import ForwardSource
-from .models import ForwardSync
-from .models import ForwardValidationRun
+from .ports.change_control_choices import ForwardChangeStateChoices
+from .ports.change_control_choices import ForwardChangeVerdictChoices
+from .ports.choices import ForwardDriftPolicyBaselineChoices
+from .ports.choices import ForwardIngestionPhaseChoices
+from .ports.choices import ForwardSourceDeploymentChoices
+from .ports.choices import ForwardSourceStatusChoices
+from .ports.choices import ForwardSyncStatusChoices
+from .ports.choices import ForwardValidationStatusChoices
+from .ports.models import ForwardChange
+from .ports.models import ForwardChangeApprovalRule
+from .ports.models import ForwardChangeComment
+from .ports.models import ForwardChangeCriterion
+from .ports.models import ForwardChangeEvidence
+from .ports.models import ForwardChangePolicy
+from .ports.models import ForwardChangePolicyRule
+from .ports.models import ForwardChangeReview
+from .ports.models import ForwardChangeValidationPolicy
+from .ports.models import ForwardChangeValidationResult
+from .ports.models import ForwardChangeValidationRule
+from .ports.models import ForwardChangeValidationRun
+from .ports.models import ForwardDeviceAnalysis
+from .ports.models import ForwardDriftPolicy
+from .ports.models import ForwardIngestion
+from .ports.models import ForwardIngestionIssue
+from .ports.models import ForwardNQEMap
+from .ports.models import ForwardSource
+from .ports.models import ForwardSync
+from .ports.models import ForwardValidationRun
 
 
+def _visible(model):
+    """A filter's choices: only the rows the requesting user may view."""
+
+    def choices(request):
+        if request is None:
+            return model.objects.all()
+        return model.objects.restrict(request.user, "view")
+
+    return choices
+
+
+@register_filterset
 class ForwardSourceFilterSet(NetBoxModelFilterSet):
     q = django_filters.CharFilter(method="search")
     status = django_filters.MultipleChoiceFilter(
@@ -48,9 +62,19 @@ class ForwardSourceFilterSet(NetBoxModelFilterSet):
         null_value=None,
     )
 
+    tenant_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=_visible(Tenant), label="Tenant (ID)"
+    )
+    tenant = django_filters.ModelMultipleChoiceFilter(
+        field_name="tenant__slug",
+        queryset=_visible(Tenant),
+        to_field_name="slug",
+        label="Tenant (slug)",
+    )
+
     class Meta:
         model = ForwardSource
-        fields = ("id", "name", "status", "type")
+        fields = ("id", "name", "status", "type", "tenant")
 
     def search(self, queryset, name, value):
         if not value.strip():
@@ -63,6 +87,7 @@ class ForwardSourceFilterSet(NetBoxModelFilterSet):
         )
 
 
+@register_filterset
 class ForwardNQEMapFilterSet(ChangeLoggedModelFilterSet):
     q = django_filters.CharFilter(method="search")
 
@@ -85,6 +110,7 @@ class ForwardNQEMapFilterSet(ChangeLoggedModelFilterSet):
         )
 
 
+@register_filterset
 class ForwardSyncFilterSet(ChangeLoggedModelFilterSet):
     q = django_filters.CharFilter(method="search")
     status = django_filters.MultipleChoiceFilter(
@@ -144,16 +170,17 @@ class ForwardIngestionObjectChangeFilterSet(BaseFilterSet):
         )
 
 
+@register_filterset
 class ForwardIngestionFilterSet(BaseFilterSet):
     q = django_filters.CharFilter(method="search")
     sync_id = django_filters.ModelMultipleChoiceFilter(
         field_name="sync",
-        queryset=ForwardSync.objects.all(),
+        queryset=_visible(ForwardSync),
         label="Sync (ID)",
     )
     sync = django_filters.ModelMultipleChoiceFilter(
         field_name="sync__name",
-        queryset=ForwardSync.objects.all(),
+        queryset=_visible(ForwardSync),
         to_field_name="name",
         label="Sync (name)",
     )
@@ -170,6 +197,7 @@ class ForwardIngestionFilterSet(BaseFilterSet):
         )
 
 
+@register_filterset
 class ForwardIngestionIssueFilterSet(BaseFilterSet):
     q = django_filters.CharFilter(method="search")
     phase = django_filters.MultipleChoiceFilter(
@@ -226,6 +254,7 @@ class ForwardIngestionIssueFilterSet(BaseFilterSet):
         )
 
 
+@register_filterset
 class ForwardDeviceAnalysisFilterSet(ChangeLoggedModelFilterSet):
     q = django_filters.CharFilter(method="search")
 
@@ -241,6 +270,7 @@ class ForwardDeviceAnalysisFilterSet(ChangeLoggedModelFilterSet):
         )
 
 
+@register_filterset
 class ForwardDriftPolicyFilterSet(ChangeLoggedModelFilterSet):
     q = django_filters.CharFilter(method="search")
     baseline_mode = django_filters.MultipleChoiceFilter(
@@ -258,6 +288,7 @@ class ForwardDriftPolicyFilterSet(ChangeLoggedModelFilterSet):
         return queryset.filter(Q(name__icontains=value))
 
 
+@register_filterset
 class ForwardValidationRunFilterSet(BaseFilterSet):
     q = django_filters.CharFilter(method="search")
     status = django_filters.MultipleChoiceFilter(
@@ -279,17 +310,14 @@ class ForwardValidationRunFilterSet(BaseFilterSet):
         )
 
 
+@register_filterset
 class ForwardChangeFilterSet(NetBoxModelFilterSet):
     q = django_filters.CharFilter(method="search")
     source_id = django_filters.ModelMultipleChoiceFilter(
-        queryset=ForwardSource.objects.all()
+        queryset=_visible(ForwardSource)
     )
-    state = django_filters.MultipleChoiceFilter(
-        choices=ForwardChangeStateChoices.CHOICES
-    )
-    verdict = django_filters.MultipleChoiceFilter(
-        choices=ForwardChangeVerdictChoices.CHOICES
-    )
+    state = django_filters.MultipleChoiceFilter(choices=ForwardChangeStateChoices)
+    verdict = django_filters.MultipleChoiceFilter(choices=ForwardChangeVerdictChoices)
 
     class Meta:
         model = ForwardChange
@@ -305,6 +333,7 @@ class ForwardChangeFilterSet(NetBoxModelFilterSet):
         )
 
 
+@register_filterset
 class ForwardChangePolicyFilterSet(NetBoxModelFilterSet):
     q = django_filters.CharFilter(method="search")
 
@@ -318,42 +347,49 @@ class ForwardChangePolicyFilterSet(NetBoxModelFilterSet):
         return queryset.filter(Q(name__icontains=value))
 
 
+@register_filterset
 class ForwardChangePolicyRuleFilterSet(ChangeLoggedModelFilterSet):
     class Meta:
         model = ForwardChangePolicyRule
         fields = ("id", "policy_id", "device_role_id", "site_id", "tag_slug")
 
 
+@register_filterset
 class ForwardChangeApprovalRuleFilterSet(ChangeLoggedModelFilterSet):
     class Meta:
         model = ForwardChangeApprovalRule
         fields = ("id", "policy_id", "name", "any_reviewer")
 
 
+@register_filterset
 class ForwardChangeCriterionFilterSet(ChangeLoggedModelFilterSet):
     class Meta:
         model = ForwardChangeCriterion
         fields = ("id", "change_id", "name", "family", "blocking")
 
 
+@register_filterset
 class ForwardChangeReviewFilterSet(ChangeLoggedModelFilterSet):
     class Meta:
         model = ForwardChangeReview
         fields = ("id", "change_id", "phase", "approved")
 
 
+@register_filterset
 class ForwardChangeCommentFilterSet(ChangeLoggedModelFilterSet):
     class Meta:
         model = ForwardChangeComment
         fields = ("id", "change_id", "resolved")
 
 
+@register_filterset
 class ForwardChangeEvidenceFilterSet(BaseFilterSet):
     class Meta:
         model = ForwardChangeEvidence
         fields = ("id", "criterion_id", "phase", "passed", "snapshot_id")
 
 
+@register_filterset
 class ForwardChangeValidationPolicyFilterSet(NetBoxModelFilterSet):
     q = django_filters.CharFilter(method="search")
 
@@ -367,6 +403,7 @@ class ForwardChangeValidationPolicyFilterSet(NetBoxModelFilterSet):
         return queryset.filter(Q(name__icontains=value))
 
 
+@register_filterset
 class ForwardChangeValidationRuleFilterSet(ChangeLoggedModelFilterSet):
     class Meta:
         model = ForwardChangeValidationRule
@@ -381,12 +418,14 @@ class ForwardChangeValidationRuleFilterSet(ChangeLoggedModelFilterSet):
         )
 
 
+@register_filterset
 class ForwardChangeValidationRunFilterSet(ChangeLoggedModelFilterSet):
     class Meta:
         model = ForwardChangeValidationRun
         fields = ("id", "change_id", "policy_id", "trigger", "status", "snapshot_id")
 
 
+@register_filterset
 class ForwardChangeValidationResultFilterSet(BaseFilterSet):
     class Meta:
         model = ForwardChangeValidationResult

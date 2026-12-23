@@ -14,9 +14,9 @@
 from django.db.models import ProtectedError
 from netbox_branching.utilities import BranchActionIndicator
 
+from ..ports.change_values import ForwardChangeStateChoices as State
 from .actions import BRANCH_UNREADABLE
 from .actions import sync_branch_state
-from .choices import ForwardChangeStateChoices as State
 from .state_machine import closure_check
 
 # Change records live on main. They are change-logged, so Branching would treat
@@ -44,7 +44,7 @@ def change_control_branching_resolver(model):
 
 def merge_gate(branch):
     """May this branch merge? A branch with no change is not this gate's business."""
-    from ..models import ForwardChange
+    from ..ports.models import ForwardChange
 
     if branch.pk is None:
         return BranchActionIndicator(True)

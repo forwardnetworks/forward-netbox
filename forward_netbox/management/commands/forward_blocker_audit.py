@@ -3,15 +3,21 @@ import json
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 
-from forward_netbox.models import ForwardIngestion
-from forward_netbox.models import ForwardSync
+from forward_netbox.ports.models import ForwardIngestion
+from forward_netbox.ports.models import ForwardSync
 from forward_netbox.utilities.ingestion_issues import blocking_issues_queryset
+from forward_netbox.utilities.tenancy import find_by_name
 
 
 class Command(BaseCommand):
     help = "Summarize ingestion issues by blocking vs non-blocking classification."
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--tenant",
+            default="",
+            help="Tenant name, when two tenants use the same source or sync name.",
+        )
         parser.add_argument(
             "--sync-id",
             type=int,
@@ -99,7 +105,7 @@ class Command(BaseCommand):
         if sync_id:
             sync = ForwardSync.objects.filter(pk=sync_id).first()
         elif sync_name:
-            sync = ForwardSync.objects.filter(name=sync_name).first()
+            sync = find_by_name(ForwardSync, sync_name, options.get("tenant"))
         else:
             sync = ForwardSync.objects.order_by("-id").first()
 

@@ -4,10 +4,10 @@ from ..choices import ForwardSyncStatusChoices
 from ..exceptions import ForwardClientError
 from ..exceptions import ForwardConnectivityError
 from ..exceptions import ForwardQueryError
-from .forward_api import get_latest_collected_snapshot_id
-from .forward_api import get_latest_processed_snapshot_id
-from .forward_api import LATEST_COLLECTED_SNAPSHOT
-from .forward_api import LATEST_PROCESSED_SNAPSHOT
+from ..ports.forward_api import get_latest_collected_snapshot_id
+from ..ports.forward_api import get_latest_processed_snapshot_id
+from ..ports.forward_api import LATEST_COLLECTED_SNAPSHOT
+from ..ports.forward_api import LATEST_PROCESSED_SNAPSHOT
 from .sync_facade import device_tag_scope
 from .sync_facade import sync_run_job_names
 

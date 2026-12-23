@@ -22,32 +22,38 @@ from netbox_branching.api.serializers import BranchSerializer
 from rest_framework import serializers
 from users.api.serializers import UserSerializer
 
-from forward_netbox.change_control.choices import ForwardChangeStateChoices
-from forward_netbox.change_control.choices import ForwardChangeVerdictChoices
-from forward_netbox.change_control.choices import ForwardCriterionExpectationChoices
-from forward_netbox.change_control.choices import ForwardCriterionFamilyChoices
-from forward_netbox.change_control.choices import ForwardEvidencePhaseChoices
-from forward_netbox.change_control.choices import ForwardReviewPhaseChoices
-from forward_netbox.change_control.choices import ForwardValidationEngineChoices
-from forward_netbox.change_control.choices import ForwardValidationResultStatusChoices
-from forward_netbox.change_control.choices import ForwardValidationRunStatusChoices
-from forward_netbox.change_control.choices import ForwardValidationSeverityChoices
-from forward_netbox.change_control.choices import ForwardValidationTriggerChoices
-from forward_netbox.models import ForwardChange
-from forward_netbox.models import ForwardChangeApprovalRule
-from forward_netbox.models import ForwardChangeComment
-from forward_netbox.models import ForwardChangeCommentReply
-from forward_netbox.models import ForwardChangeCriterion
-from forward_netbox.models import ForwardChangeDevice
-from forward_netbox.models import ForwardChangeEvidence
-from forward_netbox.models import ForwardChangePolicy
-from forward_netbox.models import ForwardChangePolicyRule
-from forward_netbox.models import ForwardChangeReview
-from forward_netbox.models import ForwardChangeValidationPolicy
-from forward_netbox.models import ForwardChangeValidationResult
-from forward_netbox.models import ForwardChangeValidationRule
-from forward_netbox.models import ForwardChangeValidationRun
-from forward_netbox.models import ForwardSource
+from forward_netbox.ports.change_control_choices import ForwardChangeStateChoices
+from forward_netbox.ports.change_control_choices import ForwardChangeVerdictChoices
+from forward_netbox.ports.change_control_choices import (
+    ForwardCriterionExpectationChoices,
+)
+from forward_netbox.ports.change_control_choices import ForwardCriterionFamilyChoices
+from forward_netbox.ports.change_control_choices import ForwardEvidencePhaseChoices
+from forward_netbox.ports.change_control_choices import ForwardReviewPhaseChoices
+from forward_netbox.ports.change_control_choices import ForwardValidationEngineChoices
+from forward_netbox.ports.change_control_choices import (
+    ForwardValidationResultStatusChoices,
+)
+from forward_netbox.ports.change_control_choices import (
+    ForwardValidationRunStatusChoices,
+)
+from forward_netbox.ports.change_control_choices import ForwardValidationSeverityChoices
+from forward_netbox.ports.change_control_choices import ForwardValidationTriggerChoices
+from forward_netbox.ports.models import ForwardChange
+from forward_netbox.ports.models import ForwardChangeApprovalRule
+from forward_netbox.ports.models import ForwardChangeComment
+from forward_netbox.ports.models import ForwardChangeCommentReply
+from forward_netbox.ports.models import ForwardChangeCriterion
+from forward_netbox.ports.models import ForwardChangeDevice
+from forward_netbox.ports.models import ForwardChangeEvidence
+from forward_netbox.ports.models import ForwardChangePolicy
+from forward_netbox.ports.models import ForwardChangePolicyRule
+from forward_netbox.ports.models import ForwardChangeReview
+from forward_netbox.ports.models import ForwardChangeValidationPolicy
+from forward_netbox.ports.models import ForwardChangeValidationResult
+from forward_netbox.ports.models import ForwardChangeValidationRule
+from forward_netbox.ports.models import ForwardChangeValidationRun
+from forward_netbox.ports.models import ForwardSource
 
 
 class ForwardChangePolicySerializer(PrimaryModelSerializer):
@@ -55,6 +61,7 @@ class ForwardChangePolicySerializer(PrimaryModelSerializer):
         model = ForwardChangePolicy
         fields = (
             "id",
+            "url",
             "display",
             "name",
             "enabled",
@@ -65,7 +72,7 @@ class ForwardChangePolicySerializer(PrimaryModelSerializer):
             "created",
             "last_updated",
         )
-        brief_fields = ("id", "display", "name", "enabled")
+        brief_fields = ("id", "url", "display", "name", "enabled")
 
 
 class ForwardChangePolicyRuleSerializer(ValidatedModelSerializer):
@@ -75,6 +82,7 @@ class ForwardChangePolicyRuleSerializer(ValidatedModelSerializer):
         model = ForwardChangePolicyRule
         fields = (
             "id",
+            "url",
             "display",
             "policy",
             "device_role",
@@ -83,7 +91,7 @@ class ForwardChangePolicyRuleSerializer(ValidatedModelSerializer):
             "created",
             "last_updated",
         )
-        brief_fields = ("id", "display", "policy")
+        brief_fields = ("id", "url", "display", "policy")
 
 
 class ForwardChangeApprovalRuleSerializer(ValidatedModelSerializer):
@@ -93,6 +101,7 @@ class ForwardChangeApprovalRuleSerializer(ValidatedModelSerializer):
         model = ForwardChangeApprovalRule
         fields = (
             "id",
+            "url",
             "display",
             "policy",
             "name",
@@ -103,7 +112,7 @@ class ForwardChangeApprovalRuleSerializer(ValidatedModelSerializer):
             "created",
             "last_updated",
         )
-        brief_fields = ("id", "display", "name", "min_reviews")
+        brief_fields = ("id", "url", "display", "name", "min_reviews")
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -148,6 +157,7 @@ class ForwardChangeSerializer(PrimaryModelSerializer):
         model = ForwardChange
         fields = (
             "id",
+            "url",
             "display",
             "ref",
             "title",
@@ -193,7 +203,7 @@ class ForwardChangeSerializer(PrimaryModelSerializer):
             "predict_snapshot_id",
             "predict_change_set_id",
         )
-        brief_fields = ("id", "display", "ref", "title", "state", "status")
+        brief_fields = ("id", "url", "display", "ref", "title", "state", "status")
 
     def get_status(self, obj):
         from forward_netbox.change_control.status import review_status
@@ -207,7 +217,7 @@ class ForwardChangeSerializer(PrimaryModelSerializer):
         return review_anchor(obj)
 
     def validate_branch(self, branch):
-        from forward_netbox.change_control.branch_link import branch_blocker
+        from forward_netbox.ports.branch_link import branch_blocker
 
         reason = branch_blocker(self.instance, branch)
         if reason:
@@ -227,6 +237,7 @@ class ForwardChangeCriterionSerializer(ValidatedModelSerializer):
         model = ForwardChangeCriterion
         fields = (
             "id",
+            "url",
             "display",
             "change",
             "name",
@@ -242,7 +253,7 @@ class ForwardChangeCriterionSerializer(ValidatedModelSerializer):
             "last_updated",
         )
         read_only_fields = ("query_id", "commit_id", "source_sha256")
-        brief_fields = ("id", "display", "name", "blocking")
+        brief_fields = ("id", "url", "display", "name", "blocking")
 
     def validate(self, attrs):
         from forward_netbox.change_control.criteria_admin import criterion_blocker
@@ -303,6 +314,7 @@ class ForwardChangeEvidenceSerializer(ValidatedModelSerializer):
         model = ForwardChangeEvidence
         fields = (
             "id",
+            "url",
             "change",
             "criterion",
             "phase",
@@ -315,7 +327,7 @@ class ForwardChangeEvidenceSerializer(ValidatedModelSerializer):
             "shape",
         )
         read_only_fields = fields
-        brief_fields = ("id", "phase", "passed")
+        brief_fields = ("id", "url", "phase", "passed")
 
 
 class ForwardChangeReviewSerializer(ValidatedModelSerializer):
@@ -326,6 +338,7 @@ class ForwardChangeReviewSerializer(ValidatedModelSerializer):
         model = ForwardChangeReview
         fields = (
             "id",
+            "url",
             "display",
             "change",
             "reviewer",
@@ -336,7 +349,7 @@ class ForwardChangeReviewSerializer(ValidatedModelSerializer):
             "last_updated",
         )
         read_only_fields = fields
-        brief_fields = ("id", "display", "phase", "approved")
+        brief_fields = ("id", "url", "display", "phase", "approved")
 
 
 class ForwardChangeCommentReplySerializer(ValidatedModelSerializer):
@@ -358,6 +371,7 @@ class ForwardChangeCommentSerializer(ValidatedModelSerializer):
         model = ForwardChangeComment
         fields = (
             "id",
+            "url",
             "display",
             "change",
             "author",
@@ -369,7 +383,7 @@ class ForwardChangeCommentSerializer(ValidatedModelSerializer):
             "created",
         )
         read_only_fields = fields
-        brief_fields = ("id", "display", "author", "resolved")
+        brief_fields = ("id", "url", "display", "author", "resolved")
 
 
 class ForwardChangeValidationPolicySerializer(PrimaryModelSerializer):
@@ -396,6 +410,7 @@ class ForwardChangeValidationPolicySerializer(PrimaryModelSerializer):
         model = ForwardChangeValidationPolicy
         fields = (
             "id",
+            "url",
             "display",
             "name",
             "enabled",
@@ -413,7 +428,7 @@ class ForwardChangeValidationPolicySerializer(PrimaryModelSerializer):
             "created",
             "last_updated",
         )
-        brief_fields = ("id", "display", "name", "enabled")
+        brief_fields = ("id", "url", "display", "name", "enabled")
 
 
 class ForwardChangeValidationRuleSerializer(ValidatedModelSerializer):
@@ -424,6 +439,7 @@ class ForwardChangeValidationRuleSerializer(ValidatedModelSerializer):
         model = ForwardChangeValidationRule
         fields = (
             "id",
+            "url",
             "display",
             "policy",
             "name",
@@ -435,7 +451,7 @@ class ForwardChangeValidationRuleSerializer(ValidatedModelSerializer):
             "created",
             "last_updated",
         )
-        brief_fields = ("id", "display", "name", "engine")
+        brief_fields = ("id", "url", "display", "name", "engine")
 
     def validate(self, attrs):
         from forward_netbox.change_control.validation import rule_parameter_problems
@@ -460,6 +476,7 @@ class ForwardChangeValidationResultSerializer(ValidatedModelSerializer):
         model = ForwardChangeValidationResult
         fields = (
             "id",
+            "url",
             "display",
             "run",
             "rule",
@@ -473,7 +490,7 @@ class ForwardChangeValidationResultSerializer(ValidatedModelSerializer):
             "row_count",
         )
         read_only_fields = fields
-        brief_fields = ("id", "display", "check_name", "status")
+        brief_fields = ("id", "url", "display", "check_name", "status")
 
 
 class ForwardChangeValidationRunSerializer(ValidatedModelSerializer):
@@ -485,6 +502,7 @@ class ForwardChangeValidationRunSerializer(ValidatedModelSerializer):
         model = ForwardChangeValidationRun
         fields = (
             "id",
+            "url",
             "display",
             "change",
             "policy",
@@ -502,4 +520,4 @@ class ForwardChangeValidationRunSerializer(ValidatedModelSerializer):
             "created",
         )
         read_only_fields = fields
-        brief_fields = ("id", "display", "status", "score")
+        brief_fields = ("id", "url", "display", "status", "score")

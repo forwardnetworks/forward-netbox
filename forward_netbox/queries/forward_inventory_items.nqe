@@ -48,6 +48,7 @@ let component_version = if isPresent(component.versionId) && component.versionId
 let inventory_name = if isPresent(component_name) then component_name else if isPresent(component_part_id) then component_part_id else if isPresent(component_description) then component_description else role_name
 let inventory_description = if isPresent(component_description) && isPresent(component_version) then truncate(join(" | ", [component_description, join(": ", ["Version", component_version])]), 200) else if isPresent(component_description) then truncate(component_description, 200) else if isPresent(component_version) then truncate(join(": ", ["Version", component_version]), 200) else ""
 select distinct {
+  kubernetes_pod: isKubernetesPod(device),
   device: device.name,
   manufacturer: manufacturer_name,
   manufacturer_slug: manufacturer_slug,

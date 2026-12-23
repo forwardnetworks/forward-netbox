@@ -22,6 +22,7 @@ from netbox_branching.choices import BranchStatusChoices
 from ..choices import ForwardCatchupStatusChoices
 from ..choices import ForwardIngestionPhaseChoices
 from ..choices import ForwardSyncStatusChoices
+from ..ports import job_dispatch
 from .job_liveness import job_has_live_execution
 from .sync_facade import sync_run_job_names
 
@@ -497,9 +498,7 @@ def _set_stuck_recovery_state(sync, *, ingestion_id, attempts):
 
 
 def _reconcile_recovered_producer_schedules(sync, producer_job_pks):
-    from ..jobs import _complete_recovered_sync_producers
-
-    _complete_recovered_sync_producers(sync, producer_job_pks)
+    job_dispatch.get().complete_recovered_sync_producers(sync, producer_job_pks)
 
 
 def recover_stuck_sync(sync, verdict, *, user=None):
@@ -561,7 +560,7 @@ def recover_stuck_sync(sync, verdict, *, user=None):
             return {"action": "finalized_completed_jobs"}
 
         if action == "retry_catchup":
-            from .ingestion_merge import reconcile_catchup_if_ownership_complete
+            from .merge_flow import reconcile_catchup_if_ownership_complete
             from .logging import SyncLogging
 
             _completed_mark(verdict.get("dead_job_pks") or [])
@@ -609,14 +608,13 @@ def recover_stuck_sync(sync, verdict, *, user=None):
             return {"action": "requeued_merge", "job_id": job.pk, "attempts": attempts}
 
         if action == "redispatch_ownership":
-            from ..jobs import _enqueue_post_sync_overlays
-            from .ingestion_merge import resume_post_merge_bookkeeping
+            from .merge_flow import resume_post_merge_bookkeeping
 
             _terminal_mark(verdict.get("overlay_job_pks") or [])
             if getattr(ingestion, "merge_applied_at", None):
                 resume_post_merge_bookkeeping(ingestion, remove_branch=True)
 
-            result = _enqueue_post_sync_overlays(
+            result = job_dispatch.get().enqueue_post_sync_overlays(
                 sync,
                 snapshot_id=getattr(ingestion, "snapshot_id", ""),
                 ingestion_id=getattr(ingestion, "pk", None),
@@ -633,8 +631,7 @@ def recover_stuck_sync(sync, verdict, *, user=None):
             return {"action": "redispatched_ownership", "dispatch": result}
 
         if action == "finalize_merged_bookkeeping":
-            from ..jobs import _enqueue_post_sync_overlays
-            from .ingestion_merge import resume_post_merge_bookkeeping
+            from .merge_flow import resume_post_merge_bookkeeping
             from .logging import SyncLogging
 
             merge_job = getattr(ingestion, "merge_job", None)
@@ -649,7 +646,7 @@ def recover_stuck_sync(sync, verdict, *, user=None):
                 )
             ingestion.refresh_from_db()
             sync.refresh_from_db()
-            dispatch = _enqueue_post_sync_overlays(
+            dispatch = job_dispatch.get().enqueue_post_sync_overlays(
                 sync,
                 snapshot_id=ingestion.snapshot_id,
                 ingestion_id=ingestion.pk,

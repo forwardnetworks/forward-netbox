@@ -1,10 +1,9 @@
 from dataclasses import dataclass
 
 from ..choices import FORWARD_SUPPORTED_MODELS
-from .apply_engine import ADAPTER_MODEL_BLOCKERS
-from .apply_engine import APPLY_ENGINE_MODEL_CLASSIFICATIONS
-from .apply_engine import BULK_ORM_ENABLED_MODELS
-from .apply_engine import BULK_ORM_SPEC_MODELS
+from .apply_engine_tables import ADAPTER_MODEL_BLOCKERS
+from .apply_engine_tables import APPLY_ENGINE_MODEL_CLASSIFICATIONS
+from .apply_engine_tables import BULK_ORM_ENABLED_MODELS
 from .branch_budget import DELETE_DEPENDENCY_MODEL_RANK
 from .branch_budget import shard_fetch_capability_for_model
 from .sync_contracts import contract_for_model
@@ -103,69 +102,6 @@ def architecture_default_coalesce_fields_for_model(model_string: str):
             model_string
         ).default_coalesce_fields
     ]
-
-
-def architecture_fetch_contracts(model_strings=None):
-    model_strings = tuple(model_strings or FORWARD_SUPPORTED_MODELS)
-    return {
-        model_string: architecture_fetch_contract_for_model(model_string)
-        for model_string in sorted(model_strings)
-    }
-
-
-def architecture_bulk_orm_safe_models(model_strings=None):
-    contracts = architecture_contract_matrix(model_strings)
-    return sorted(
-        model_string
-        for model_string, contract in contracts.items()
-        if contract.get("bulk_orm_safe")
-    )
-
-
-def architecture_adapter_required_models(model_strings=None):
-    contracts = architecture_contract_matrix(model_strings)
-    return sorted(
-        model_string
-        for model_string, contract in contracts.items()
-        if contract.get("apply_engine_classification") == "adapter_required"
-    )
-
-
-def architecture_adapter_blockers(model_strings=None):
-    contracts = architecture_contract_matrix(model_strings)
-    return {
-        model_string: contract.get("apply_engine_blocker_code")
-        for model_string, contract in sorted(contracts.items())
-        if contract.get("apply_engine_blocker_code")
-    }
-
-
-def architecture_unclassified_supported_models(model_strings=None):
-    contracts = architecture_contract_matrix(model_strings)
-    return sorted(
-        model_string
-        for model_string, contract in contracts.items()
-        if not contract.get("apply_engine_classification")
-    )
-
-
-def architecture_adapter_models_without_blocker(model_strings=None):
-    contracts = architecture_contract_matrix(model_strings)
-    return sorted(
-        model_string
-        for model_string, contract in contracts.items()
-        if contract.get("apply_engine_classification") == "adapter_required"
-        and not contract.get("apply_engine_blocker_code")
-    )
-
-
-def architecture_bulk_orm_safe_models_without_specs(model_strings=None):
-    contracts = architecture_contract_matrix(model_strings)
-    return sorted(
-        model_string
-        for model_string, contract in contracts.items()
-        if contract.get("bulk_orm_safe") and model_string not in BULK_ORM_SPEC_MODELS
-    )
 
 
 def architecture_contract_gaps(model_strings=None):

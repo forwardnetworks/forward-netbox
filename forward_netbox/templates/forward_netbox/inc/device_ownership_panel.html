@@ -1,3 +1,4 @@
+{% load static %}
 {% load i18n %}
 {# Why a device the plugin created refuses a manual delete, and where the #}
 {# supported delete lives. NetBox's own delete dialog renders the raw     #}
@@ -76,7 +77,7 @@
     {# every gate still applies and the job records a reason if it declines.    #}
     {% if ownership.prune.offered and perms.dcim.delete_device %}
       <form method="post" action="{{ ownership.prune.url }}" class="mt-2"
-            onsubmit="return confirm('{% blocktrans %}Remove this device from NetBox via {{ ownership.prune.sync_name }}? This also removes its interfaces and IP addresses.{% endblocktrans %}');">
+            data-forward-confirm="{% blocktrans %}Remove this device from NetBox via {{ ownership.prune.sync_name }}? This also removes its interfaces and IP addresses.{% endblocktrans %}">
         {% csrf_token %}
         <input type="hidden" name="device" value="{{ object.pk }}">
         {% if ownership.prune.held %}
@@ -181,7 +182,7 @@
             {% endblocktrans %}
           </p>
           <form method="post" action="{{ ownership.release_blockers.url }}" class="mb-2"
-                onsubmit="return confirm('{% blocktrans %}Release the delete-blocking rows named below? This deletes them, not the device.{% endblocktrans %}');">
+                data-forward-confirm="{% blocktrans %}Release the delete-blocking rows named below? This deletes them, not the device.{% endblocktrans %}">
             {% csrf_token %}
             <input type="hidden" name="device" value="{{ ownership.device_pk }}">
             <input type="hidden" name="expected_blockers_json" value="{{ ownership.release_blockers.expected_blockers_json }}">
@@ -229,3 +230,4 @@
   </div>
   {% endif %}
 </div>
+<script src="{% static 'forward_netbox/js/confirm.js' %}"></script>

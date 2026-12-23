@@ -57,9 +57,15 @@ def _map_content_type():
 
 
 def seed() -> dict:
-    source, _ = ForwardSource.objects.get_or_create(
-        name=SOURCE_NAME, defaults={"url": SOURCE_URL}
-    )
+    defaults = {"url": SOURCE_URL}
+    # A release before 26.12.0 has no tenant; the upgrade then assigns one.
+    if any(field.name == "tenant" for field in ForwardSource._meta.fields):
+        from tenancy.models import Tenant
+
+        defaults["tenant"] = Tenant.objects.get_or_create(
+            slug="forward-fixture", defaults={"name": "Forward fixture"}
+        )[0]
+    source, _ = ForwardSource.objects.get_or_create(name=SOURCE_NAME, defaults=defaults)
     sync, _ = ForwardSync.objects.get_or_create(
         name=SYNC_NAME, defaults={"source": source}
     )
@@ -84,6 +90,8 @@ def verify() -> dict:
         failures.append("ForwardSource seeded before the upgrade is gone")
     elif source.url != SOURCE_URL:
         failures.append(f"ForwardSource.url changed to {source.url!r}")
+    elif source.tenant_id is None:
+        failures.append("ForwardSource has no tenant after the upgrade")
 
     sync = ForwardSync.objects.filter(name=SYNC_NAME).first()
     if sync is None:

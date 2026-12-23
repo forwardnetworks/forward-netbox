@@ -6,6 +6,8 @@
  * no tags selected it emits nothing.
  */
 
+import "netbox_utilities";
+
 @query
 f(forward_netbox_shard_keys: List<String>, sync_device_tags: List<String>) =
 foreach device in network.devices
@@ -15,6 +17,7 @@ where isEmpty(forward_netbox_shard_keys) || device.name in forward_netbox_shard_
 foreach tag in device.tagNames
 where tag in sync_device_tags
 select distinct {
+  kubernetes_pod: isKubernetesPod(device),
   device: device.name,
   tag: tag,
   tag_slug: replaceRegexMatches(

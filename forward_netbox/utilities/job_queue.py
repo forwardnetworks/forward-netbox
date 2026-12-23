@@ -1,7 +1,10 @@
+import contextlib
+import contextvars
 import uuid
 from functools import partial
 
 import django_rq
+from core import choices as core_choices
 from core.choices import JobNotificationChoices
 from core.choices import JobStatusChoices
 from core.models import Job
@@ -12,6 +15,53 @@ from netbox.constants import ADVISORY_LOCK_KEYS
 from utilities.rqworker import get_queue_for_model
 
 from .runtime_guidance import effective_forward_job_timeout
+
+# NetBox 4.8 gives a job an access class; 4.7 has neither the choices nor the field,
+# and who may read a job there is decided by object permissions on Job alone.
+_JOB_ACCESS = getattr(core_choices, "JobAccessChoices", None)
+OBJECT_JOB_ACCESS = getattr(_JOB_ACCESS, "ACCESS_OBJECT", None)
+SHARED_JOB_ACCESS = getattr(_JOB_ACCESS, "ACCESS_SHARED", None)
+
+
+def _access_fields(access, instance):
+    """The ``Job`` fields that carry the access class on this NetBox."""
+    if _JOB_ACCESS is None:
+        return {}
+    # A job bound to an object is readable by whoever may view it.
+    default = OBJECT_JOB_ACCESS if instance is not None else SHARED_JOB_ACCESS
+    return {"access": access or default}
+
+
+# The job this worker is running, so that what it queues is recorded as its child.
+_running_job = contextvars.ContextVar("forward_netbox_running_job", default=None)
+
+
+@contextlib.contextmanager
+def running_job(job):
+    """Mark ``job`` as the one that queues whatever is enqueued inside the block."""
+    token = _running_job.set(job)
+    try:
+        yield
+    finally:
+        _running_job.reset(token)
+
+
+def _provenance(*, later):
+    """The ``Job`` fields that record where a job came from, where NetBox has them.
+
+    ``source`` and ``parent`` arrived in NetBox 4.8. A later occurrence (scheduled
+    or recurring) is not the child of the run that queued it.
+    """
+    fields = {field.name for field in Job._meta.get_fields()}
+    values = {}
+    if "source" in fields:
+        values.update(source="forward_netbox", is_system=False)
+    parent = None if later else _running_job.get()
+    if "parent" in fields and isinstance(parent, Job):
+        # The producer's row may be gone; its absence must not stop the enqueue.
+        if Job.objects.filter(pk=parent.pk).exists():
+            values["parent_id"] = parent.pk
+    return values
 
 
 def _dispatch_persisted_job(job_pk, func, kwargs, job_timeout=None):
@@ -54,6 +104,7 @@ def enqueue_forward_job(
     queue_name=None,
     notifications=None,
     job_timeout=None,
+    access=None,
     **kwargs,
 ):
     """Persist and dispatch a plugin job under one serialized lifecycle.
@@ -111,6 +162,8 @@ def enqueue_forward_job(
                 if notifications is not None
                 else JobNotificationChoices.NOTIFICATION_ALWAYS
             ),
+            **_access_fields(access, instance),
+            **_provenance(later=schedule_at is not None or interval is not None),
         )
         job.full_clean()
         job.save()

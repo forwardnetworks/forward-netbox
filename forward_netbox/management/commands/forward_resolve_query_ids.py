@@ -1,8 +1,8 @@
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 
-from forward_netbox.models import ForwardNQEMap
-from forward_netbox.models import ForwardSync
+from forward_netbox.ports.models import ForwardNQEMap
+from forward_netbox.ports.models import ForwardSync
 from forward_netbox.utilities.query_binding import resolve_nqe_map_query_ids
 
 

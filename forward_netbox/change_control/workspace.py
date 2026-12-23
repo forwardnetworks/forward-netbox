@@ -11,8 +11,14 @@ from dataclasses import dataclass
 from django.db import transaction
 from django.utils import timezone
 
-from .actions import _journal
-from .choices import ForwardChangeStateChoices as State
+from ..ports.change_control import ForwardChangeStateChoices as State
+from ..ports.change_control import journal as _journal
+from ..ports.change_control import refuse as _refuse
+from ..ports.change_control import SCOPABLE_STATES
+from ..ports.change_control import source_network as _source_network
+from ..ports.change_control import workspace_device_names
+from ..ports.change_control import WorkspaceOutcome
+from ..ports.change_workflow import COLLECTABLE_STATES
 
 DEFAULT_RETENTION_DAYS = 14
 
@@ -25,21 +31,8 @@ ORIGIN_CREATED = "created"
 ORIGIN_ADOPTED = "adopted"
 
 
-@dataclass(frozen=True)
-class WorkspaceOutcome:
-    ok: bool
-    message: str = ""
-
-    def __bool__(self):
-        return self.ok
-
-
-def _refuse(message):
-    return WorkspaceOutcome(False, message)
-
-
 class ForwardWorkspaceApi:
-    """The real Forward calls, for one source. Not unit-tested: it needs Forward."""
+    """The real Forward calls, for one source. Tests give it a stub client."""
 
     def __init__(self, source):
         self.client = source.get_client()
@@ -48,12 +41,12 @@ class ForwardWorkspaceApi:
         return self.client._call_sdk(call, *args, **kwargs)
 
     def network(self, network_id):
-        for network in self._sdk(self.client._sdk_client.networks.list) or []:
-            if str(network.id) == str(network_id):
+        for network in self.client.network_rows():
+            if str(network.get("id")) == str(network_id):
                 return {
-                    "id": str(network.id),
-                    "name": network.name,
-                    "parent_id": network.parent_id,
+                    "id": str(network.get("id")),
+                    "name": network.get("name"),
+                    "parent_id": network.get("parentId"),
                 }
         return None
 
@@ -174,7 +167,7 @@ class ForwardWorkspaceApi:
         return str(getattr(run, "task_id", "") or "")
 
     def run_query(self, query_id, commit_id, network_id, snapshot_id):
-        from ..utilities.forward_api import run_nqe_query
+        from ..ports.forward_api import run_nqe_query
 
         return run_nqe_query(
             self.client,
@@ -187,7 +180,7 @@ class ForwardWorkspaceApi:
 
     def capabilities(self, network_id):
         """Predict and Forward AI availability, from two read-only SDK calls."""
-        from .capabilities import _probe
+        from ..ports.change_control import probe as _probe
 
         sdk = self.client._sdk_client
         return {
@@ -197,7 +190,7 @@ class ForwardWorkspaceApi:
 
     def resolve_query(self, query_path, commit_id=None):
         """``(query_id, commit_id)`` an org query path resolves to, via the SDK."""
-        from ..utilities.forward_api import resolve_nqe_query_reference
+        from ..ports.forward_api import resolve_nqe_query_reference
 
         resolved = resolve_nqe_query_reference(
             self.client,
@@ -249,8 +242,8 @@ class ForwardWorkspaceApi:
 
     def estate_device_names(self, network_id):
         """Every device name on the network's latest processed snapshot, in one call."""
-        from ..utilities.forward_api import get_latest_processed_snapshot_id
-        from ..utilities.forward_api import run_nqe_query
+        from ..ports.forward_api import get_latest_processed_snapshot_id
+        from ..ports.forward_api import run_nqe_query
 
         snapshot_id = get_latest_processed_snapshot_id(self.client, network_id)
         rows = run_nqe_query(
@@ -264,7 +257,7 @@ class ForwardWorkspaceApi:
 
     def device_collection(self, network_id, snapshot_id):
         """``{device name: collection time}`` for the devices the snapshot has."""
-        from ..utilities.forward_api import run_nqe_query
+        from ..ports.forward_api import run_nqe_query
 
         rows = run_nqe_query(
             self.client,
@@ -280,23 +273,6 @@ class ForwardWorkspaceApi:
         return {row["name"]: row.get("collected") for row in rows or []}
 
 
-def workspace_device_names(change):
-    """The classic-device names Forward scopes a workspace by, sorted.
-
-    `create_workspace(devices=...)` takes Forward's own device names, which are kept
-    on the change's device rows. There is no fallback to the NetBox name: the verify
-    gate checks completeness by the Forward name, so a device scoped by one name and
-    checked by another would be in the workspace and never checked.
-    """
-    return sorted(
-        {
-            (row.forward_device_key or "").strip()
-            for row in change.devices.all()
-            if (row.forward_device_key or "").strip()
-        }
-    )
-
-
 def unresolved_devices(change):
     """Device rows with no Forward name yet, which the gate would skip."""
     return sorted(
@@ -309,25 +285,6 @@ def unresolved_devices(change):
 def _workspace_name(change):
     label = (change.ref or "").strip() or f"change-{change.pk}"
     return f"{label}-{change.pk}"[:100]
-
-
-def _source_network(change):
-    return (change.source.parameters or {}).get("network_id") or ""
-
-
-# A workspace is forked from the network as it is NOW, so it can only be attached
-# before the change is applied: a baseline taken afterwards already contains the
-# change.
-SCOPABLE_STATES = frozenset(
-    {
-        State.DRAFT,
-        State.SCOPED,
-        State.BASELINED,
-        State.STAGED,
-        State.PREDICTED,
-        State.APPROVED,
-    }
-)
 
 
 def _open(change):
@@ -352,7 +309,7 @@ def create_workspace(change, user, *, api=None, retention_days=DEFAULT_RETENTION
     source's service account. The row is locked across the check and the call, so a
     double click cannot fork two workspaces and orphan the first.
     """
-    from ..models import ForwardChange
+    from ..ports.change_models import ForwardChange
 
     with transaction.atomic():
         locked = ForwardChange.objects.select_for_update().get(pk=change.pk)
@@ -408,7 +365,7 @@ def adopt_workspace(change, network_id, user, *, api=None):
     the estate itself, and scoping a change to it would run its checks against
     production. One workspace belongs to one change.
     """
-    from ..models import ForwardChange
+    from ..ports.change_models import ForwardChange
 
     network_id = (network_id or "").strip()
     if not network_id:
@@ -512,17 +469,6 @@ def refresh_snapshots(change, *, api=None):
     return WorkspaceOutcome(True, ", ".join(updates) or "nothing new")
 
 
-# A collection logs in to the live devices through the organisation's collector.
-COLLECTABLE_STATES = frozenset({State.APPLIED, State.COLLECTED})
-
-COLLECTION_WARNING = (
-    "Collecting starts a live collection of the workspace's devices. Forward "
-    "logs in to each device through your collector, which takes device and "
-    "collector capacity, and the collection carries on in Forward if you stop "
-    "waiting here. Only collect once the change has really been applied."
-)
-
-
 @dataclass(frozen=True)
 class CollectionAccess:
     # True: an administrator. False: certainly not allowed. None: Forward does not
@@ -598,7 +544,7 @@ def collect_snapshot(change, user, *, confirmed=False, api=None):
     confirmation every time and an account that may collect. It does not wait: the
     snapshot is picked up by `refresh_snapshots` once Forward has made it.
     """
-    from ..models import ForwardChange
+    from ..ports.change_models import ForwardChange
 
     if not confirmed:
         return _refuse(

@@ -1,0 +1,18 @@
+{% load i18n %}
+<div class="card">
+  <h5 class="card-header">{% trans "Confirmed Vulnerable CVEs" %}</h5>
+  <div class="card-body">
+    {% if object.cve_ids %}
+      {# The IDs behind the count, so the number is auditable rather than asserted. #}
+      <ul class="list-unstyled mb-0">
+        {% for cve_id in object.cve_ids %}
+          <li><code>{{ cve_id }}</code></li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-muted mb-0">
+        {% trans "No confirmed-vulnerable CVEs were recorded for this device." %}
+      </p>
+    {% endif %}
+  </div>
+</div>

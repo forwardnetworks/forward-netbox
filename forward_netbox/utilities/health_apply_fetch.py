@@ -2,7 +2,7 @@ from collections import Counter
 
 from ..choices import FORWARD_OPTIONAL_MODELS
 from ..choices import FORWARD_SUPPORTED_MODELS
-from .apply_engine import apply_engine_decision_summary
+from ..ports.apply_engine_selection import apply_engine_decision_summary
 from .model_contracts import architecture_contract_summary
 from .model_contracts import architecture_fetch_contract_for_model
 

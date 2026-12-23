@@ -2,9 +2,9 @@ import math
 
 from django.conf import settings
 
-from .forward_api import DEFAULT_FORWARD_API_TIMEOUT_SECONDS
-from .forward_api import DEFAULT_QUERY_FETCH_CONCURRENCY
-from .forward_api import MAX_QUERY_FETCH_CONCURRENCY
+from ..ports.forward_api import DEFAULT_FORWARD_API_TIMEOUT_SECONDS
+from ..ports.forward_api import DEFAULT_QUERY_FETCH_CONCURRENCY
+from ..ports.forward_api import MAX_QUERY_FETCH_CONCURRENCY
 
 
 MINIMUM_FORWARD_JOB_TIMEOUT_SECONDS = 7200
@@ -106,43 +106,3 @@ def log_worker_timeout_guidance(sync, logger_):
             "NQE workload calls can reach the Forward API timeout.",
             obj=sync,
         )
-
-
-def log_branch_plan_capacity_guidance(sync, logger_, plan):
-    job_timeout = effective_forward_job_timeout()
-    if not plan:
-        return
-
-    projected = _projected_plan_runtime_seconds(sync, plan)
-    if projected is None:
-        return
-    threshold = int(job_timeout * BRANCH_TIMEOUT_RISK_RATIO)
-    if projected < threshold:
-        return
-
-    logger_.log_warning(
-        "Projected Branching stage runtime is "
-        f"{projected}s based on recent shard history, with the effective Forward "
-        f"job timeout at {job_timeout}s. This run is at elevated timeout risk; "
-        "consider reducing "
-        "query fetch concurrency, increasing worker timeout, or using Fast "
-        "bootstrap for the initial baseline.",
-        obj=sync,
-    )
-
-
-def _projected_plan_runtime_seconds(sync, plan):
-    estimated_changes = sum(int(item.estimated_changes or 0) for item in plan)
-    if estimated_changes <= 0:
-        return None
-    seconds_per_change = _recent_seconds_per_change(sync)
-    if seconds_per_change is None:
-        seconds_per_change = DEFAULT_ESTIMATED_SECONDS_PER_CHANGE
-    return round(estimated_changes * seconds_per_change, 3)
-
-
-def _recent_seconds_per_change(sync):
-    # 2.0: per-shard execution run/step history was removed, so there is no
-    # recorded throughput to derive from; callers fall back to the default
-    # estimate.
-    return None

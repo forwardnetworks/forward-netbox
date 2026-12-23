@@ -14,8 +14,12 @@ from django.utils import timezone
 from rq.timeouts import JobTimeoutException
 from utilities.exceptions import AbortRequest
 
+from . import tenant_scope
+from ..choices import FORWARD_VMWARE_TAG_SLUG as VMWARE_TAG_SLUG
 from .tag_contracts import candidate_managed_tag_slugs
 from .tag_contracts import validate_scope_tag_names
+from .tenancy import owning_tenant_ids
+from .tenancy import scope_tag_name
 
 
 OWNERSHIP_ADVISORY_LOCK_ID = 0x4657444F574E
@@ -323,16 +327,18 @@ def resolve_device_identities(
 
     keys = {str(value or "").strip() for value in source_device_keys}
     keys.discard("")
+    in_tenant = tenant_scope.visible(tenant_scope.scope_for(sync), Device.objects.all())
     identities = {
         item.source_device_key: item.device_id
         for item in ForwardDeviceIdentity.objects.filter(
             sync=sync,
             source_device_key__in=keys,
+            device_id__in=in_tenant.values("pk"),
         )
     }
     unresolved = keys - set(identities)
     candidates = defaultdict(list)
-    for device_id, name in Device.objects.filter(name__in=unresolved).values_list(
+    for device_id, name in in_tenant.filter(name__in=unresolved).values_list(
         "pk", "name"
     ):
         candidates[str(name)].append(device_id)
@@ -639,10 +645,12 @@ def mark_ownership_failed(sync, generation, domains, exc):
 def _configured_include_tags(source):
     parameters = dict(source.parameters or {})
     include_tags = parameters.get("device_tag_include_tags") or []
-    return {str(value).strip() for value in include_tags if str(value).strip()}
+    return {
+        scope_tag_name(source, value) for value in include_tags if str(value).strip()
+    }
 
 
-def _relevant_sync_ids(domain, *, tag_id=None, excluded_sync_ids=()):
+def _relevant_sync_ids(domain, *, tag_id=None, excluded_sync_ids=(), tenant_id=None):
     from extras.models import Tag
 
     from ..models import ForwardDeviceTagClaim
@@ -706,7 +714,14 @@ def _relevant_sync_ids(domain, *, tag_id=None, excluded_sync_ids=()):
             "sync_id", flat=True
         )
     )
-    return (configured | claim_sync_ids | reconciled_sync_ids) - excluded_sync_ids
+    relevant = (configured | claim_sync_ids | reconciled_sync_ids) - excluded_sync_ids
+    if tenant_id is not None:
+        relevant &= set(
+            ForwardSync.objects.filter(source__tenant_id=tenant_id).values_list(
+                "pk", flat=True
+            )
+        )
+    return relevant
 
 
 def _domain_is_current(
@@ -716,6 +731,7 @@ def _domain_is_current(
     excluded_sync_ids=(),
     candidate_sync_id=None,
     candidate_generation=None,
+    tenant_id=None,
 ):
     from ..models import ForwardOwnershipReconciliation
     from ..models import ForwardSync
@@ -724,6 +740,7 @@ def _domain_is_current(
         domain,
         tag_id=tag_id,
         excluded_sync_ids=excluded_sync_ids,
+        tenant_id=tenant_id,
     )
     if not relevant_ids:
         return False
@@ -750,10 +767,18 @@ def _domain_is_current(
     return True
 
 
-def _domain_is_ready(domain):
+def _own_tenant(sync):
+    """The tenant a sync's completeness is judged in, or None for all syncs.
+
+    Another tenant's syncs say nothing about whether this one is complete.
+    """
+    return sync.source.tenant_id if tenant_scope.shared_estate() else None
+
+
+def _domain_is_ready(domain, *, tenant_id=None):
     """Treat an unused domain as current for cross-domain materialization."""
-    relevant_ids = _relevant_sync_ids(domain)
-    return not relevant_ids or _domain_is_current(domain)
+    relevant_ids = _relevant_sync_ids(domain, tenant_id=tenant_id)
+    return not relevant_ids or _domain_is_current(domain, tenant_id=tenant_id)
 
 
 def _ensure_managed_tag(
@@ -862,6 +887,44 @@ def _desired_tag_device_ids(
     return desired_ids
 
 
+def _removable_by_tenant(
+    device_ids, domain, *, excluded_sync_ids=(), force_current=False, **evidence
+):
+    """The devices whose stale ownership their own tenant's syncs may remove.
+
+    Used while a second tenant owns a source: one tenant's evidence says nothing
+    about another's devices, and a device with no tenant is left alone. A forced
+    release covers only the tenants of the syncs being released.
+    """
+    from dcim.models import Device
+
+    from ..models import ForwardSync
+
+    forced = set()
+    if force_current:
+        forced = set(
+            ForwardSync.objects.filter(pk__in=excluded_sync_ids).values_list(
+                "source__tenant_id", flat=True
+            )
+        )
+    by_tenant = defaultdict(set)
+    for pk, tenant_id in Device.objects.filter(pk__in=device_ids).values_list(
+        "pk", "tenant_id"
+    ):
+        if tenant_id is not None:
+            by_tenant[tenant_id].add(pk)
+    removable = set()
+    for tenant_id, pks in by_tenant.items():
+        if tenant_id in forced or _domain_is_current(
+            domain,
+            excluded_sync_ids=excluded_sync_ids,
+            tenant_id=tenant_id,
+            **evidence,
+        ):
+            removable |= pks
+    return removable
+
+
 def _materialize_managed_tag(
     managed_tag,
     *,
@@ -903,10 +966,22 @@ def _materialize_managed_tag(
         candidate_sync_id=candidate_sync_id,
         candidate_generation=candidate_generation,
     )
-    if current:
-        for device in Device.objects.filter(pk__in=assigned_ids - desired_ids):
-            device.tags.remove(managed_tag.tag)
-            removed += 1
+    stale = assigned_ids - desired_ids
+    if tenant_scope.shared_estate():
+        stale = _removable_by_tenant(
+            stale,
+            domain,
+            tag_id=managed_tag.tag_id,
+            excluded_sync_ids=excluded_sync_ids,
+            force_current=force_current,
+            candidate_sync_id=candidate_sync_id,
+            candidate_generation=candidate_generation,
+        )
+    elif not current:
+        stale = set()
+    for device in Device.objects.filter(pk__in=stale):
+        device.tags.remove(managed_tag.tag)
+        removed += 1
     return {
         "assignments_added": added,
         "assignments_removed": removed,
@@ -1021,32 +1096,6 @@ def ensure_device_tag_claim(
             "claim_created": created,
             "assignment_added": assignment_added,
             "managed_tag": managed_tag,
-        }
-
-
-def release_device_tag_claim(
-    sync,
-    device,
-    tag,
-    claim_type,
-    *,
-    remove_assignment=None,
-):
-    """Release one sync claim; removal waits for globally current evidence."""
-    from ..models import ForwardDeviceTagClaim
-
-    with ownership_write_lock():
-        deleted, _ = ForwardDeviceTagClaim.objects.filter(
-            sync=sync,
-            device=device,
-            tag=tag,
-            claim_type=claim_type,
-        ).delete()
-        managed_tag = _ensure_managed_tag(tag, claim_type)
-        materialized = _materialize_managed_tag(managed_tag)
-        return {
-            "claim_released": bool(deleted),
-            "assignment_removed": bool(materialized["assignments_removed"]),
         }
 
 
@@ -1271,6 +1320,7 @@ def finalize_device_tag_domain(
     by_claim_type = defaultdict(
         lambda: {"assignments_added": 0, "assignments_removed": 0}
     )
+    own = _own_tenant(sync)
     current = True
     found = False
     for managed_tag in managed_tags.select_related("tag"):
@@ -1294,13 +1344,14 @@ def finalize_device_tag_domain(
             domain,
             candidate_sync_id=sync.pk,
             candidate_generation=generation,
+            tenant_id=own,
         )
     # The row records that this sync's claims are current. Destructive
     # materialization remains gated on every relevant sync reaching its latest
     # baseline, so concurrent reconciliations cannot deadlock each other in a
     # permanently pending state.
     _mark_reconciled(sync, domain, generation, snapshot_id)
-    if not current and _domain_is_current(domain):
+    if not current and _domain_is_current(domain, tenant_id=own):
         current = True
         for managed_tag in managed_tags.select_related("tag"):
             result = _materialize_managed_tag(managed_tag)
@@ -1318,8 +1369,12 @@ def finalize_device_tag_domain(
             ForwardOwnershipReconciliation.Domain.SCOPE_TAGS,
             ForwardOwnershipReconciliation.Domain.STATUS_TAGS,
         )
-        and _domain_is_ready(ForwardOwnershipReconciliation.Domain.SCOPE_TAGS)
-        and _domain_is_ready(ForwardOwnershipReconciliation.Domain.STATUS_TAGS)
+        and _domain_is_ready(
+            ForwardOwnershipReconciliation.Domain.SCOPE_TAGS, tenant_id=own
+        )
+        and _domain_is_ready(
+            ForwardOwnershipReconciliation.Domain.STATUS_TAGS, tenant_id=own
+        )
     ):
         for managed_tag in ForwardManagedDeviceTag.objects.filter(
             claim_type__in=_NEGATIVE_STATUS_CLAIM_TYPES
@@ -1358,7 +1413,7 @@ def reconcile_sync_scope_tag_claims(
     desired_by_name = defaultdict(set)
     for device_name, tag_names in (matched_tags_by_device or {}).items():
         for tag_name in tag_names:
-            desired_by_name[str(tag_name)].add(str(device_name))
+            desired_by_name[scope_tag_name(sync.source, tag_name)].add(str(device_name))
 
     with ownership_write_lock():
         configured_names = _configured_include_tags(sync.source)
@@ -1453,6 +1508,9 @@ def _cleanup_managed_virtual_contexts(virtual_context_ids=None):
         if ForwardVirtualParentClaim.objects.filter(
             virtual_context_id=virtual_context.pk
         ).exists():
+            continue
+        if tenant_scope.shared_estate():
+            preserved_in_use += 1
             continue
         if virtual_context.interfaces.exists():
             ownership.delete()
@@ -1561,12 +1619,6 @@ def _release_prunable_device_ownership_locked(sync, device_ids):
     }
 
 
-def release_prunable_device_ownership(sync, device_ids):
-    """Release only this sync's provenance for explicitly reviewed prune rows."""
-    with ownership_write_lock():
-        return _release_prunable_device_ownership_locked(sync, device_ids)
-
-
 def release_authoritative_device_delete_ownership(sync, device_ids):
     """Release identity only when no current ownership assertion protects a device."""
     from django.db.models import Q
@@ -1639,7 +1691,9 @@ def _materialize_virtual_parents(
     )
     device_ids = set(claims_by_child)
     if current:
-        for device in Device.objects.only("pk", "custom_field_data"):
+        for device in Device.objects.exclude(tags__slug=VMWARE_TAG_SLUG).only(
+            "pk", "custom_field_data"
+        ):
             if _object_pk(
                 (device.custom_field_data or {}).get("forward_parent_device")
             ) not in (
@@ -1648,6 +1702,16 @@ def _materialize_virtual_parents(
             ):
                 device_ids.add(device.pk)
 
+    clearable = device_ids if current else set()
+    if tenant_scope.shared_estate():
+        clearable = _removable_by_tenant(
+            device_ids,
+            ForwardOwnershipReconciliation.Domain.VIRTUAL_PARENTS,
+            excluded_sync_ids=excluded_sync_ids,
+            force_current=force_current,
+            candidate_sync_id=candidate_sync_id,
+            candidate_generation=candidate_generation,
+        )
     linked = 0
     cleared = 0
     already = 0
@@ -1668,7 +1732,7 @@ def _materialize_virtual_parents(
             device.custom_field_data["forward_parent_device"] = wanted
             device.save()
             linked += 1
-        elif current and current_parent not in (None, ""):
+        elif device.pk in clearable and current_parent not in (None, ""):
             device.custom_field_data["forward_parent_device"] = None
             device.save()
             cleared += 1
@@ -1803,7 +1867,8 @@ def reconcile_virtual_parent_claims(
                 snapshot_id,
             )
             if not materialized["current"] and _domain_is_current(
-                ForwardOwnershipReconciliation.Domain.VIRTUAL_PARENTS
+                ForwardOwnershipReconciliation.Domain.VIRTUAL_PARENTS,
+                tenant_id=_own_tenant(sync),
             ):
                 materialized = _materialize_virtual_parents()
                 cleanup = _cleanup_managed_virtual_contexts()
@@ -1967,8 +2032,9 @@ def ownership_finalization_summary(sync, *, generation=None):
             ForwardOwnershipReconciliation,
         )
     )
+    own = _own_tenant(sync)
     globally_stale_domains = [
-        domain for domain in required if not _domain_is_current(domain)
+        domain for domain in required if not _domain_is_current(domain, tenant_id=own)
     ]
     missing_assignments = 0
     extra_assignments = 0
@@ -1988,6 +2054,7 @@ def ownership_finalization_summary(sync, *, generation=None):
         if _domain_is_current(
             _domain_for_claim_type(managed_tag.claim_type),
             tag_id=managed_tag.tag_id,
+            tenant_id=own,
         ):
             extra_assignments += len(assigned_ids - desired_ids)
 
@@ -2149,21 +2216,25 @@ def ownership_integrity_summary():
             ):
                 pending_reconciliations += 1
 
+    # While a second tenant owns a source, each tenant's syncs are judged alone.
+    tenants = owning_tenant_ids() if tenant_scope.shared_estate() else {None}
+
+    def pending(domain, **tag):
+        return any(
+            _relevant_sync_ids(domain, tenant_id=tenant_id, **tag)
+            and not _domain_is_current(domain, tenant_id=tenant_id, **tag)
+            for tenant_id in tenants
+        )
+
     pending_managed_tag_domains = 0
     for managed_tag in ForwardManagedDeviceTag.objects.all():
-        domain = _domain_for_claim_type(managed_tag.claim_type)
-        relevant = _relevant_sync_ids(domain, tag_id=managed_tag.tag_id)
-        if relevant and not _domain_is_current(domain, tag_id=managed_tag.tag_id):
+        if pending(
+            _domain_for_claim_type(managed_tag.claim_type), tag_id=managed_tag.tag_id
+        ):
             pending_managed_tag_domains += 1
 
-    parent_domain_relevant = _relevant_sync_ids(
-        ForwardOwnershipReconciliation.Domain.VIRTUAL_PARENTS
-    )
     pending_virtual_parent_domain = int(
-        bool(parent_domain_relevant)
-        and not _domain_is_current(
-            ForwardOwnershipReconciliation.Domain.VIRTUAL_PARENTS
-        )
+        pending(ForwardOwnershipReconciliation.Domain.VIRTUAL_PARENTS)
     )
 
     parent_conflicts = 0

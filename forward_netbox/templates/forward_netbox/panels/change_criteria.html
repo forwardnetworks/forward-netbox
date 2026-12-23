@@ -1,0 +1,46 @@
+{% load i18n %}
+<div class="card">
+  <h5 class="card-header">{% trans "Criteria" %}</h5>
+  <div class="card-body">
+    <p class="text-muted small">
+      {% trans "Each criterion is an NQE query and what to expect of it. It is bound to a committed query version before anything is measured, and cannot change once evidence exists." %}
+    </p>
+    {% if criteria %}
+      <table class="table table-hover">
+        {% for criterion in criteria %}
+          <tr>
+            <td>{{ criterion.name }}{% if not criterion.blocking %} <span class="badge text-bg-gray">{% trans "advisory" %}</span>{% endif %}</td>
+            <td class="small">{{ criterion.get_expectation_display }}</td>
+            <td>
+              {% if criterion.is_bound %}
+                <span class="badge text-bg-green">{% trans "bound" %}</span>
+              {% else %}
+                <span class="badge text-bg-orange">{% trans "not bound" %}</span>
+              {% endif %}
+            </td>
+            <td class="text-end">
+              {% if perms.forward_netbox.change_forwardchangecriterion %}
+                <form method="post" class="d-inline" action="{% url 'plugins:forward_netbox:forwardchange_criterion_bind' pk=object.pk criterion_pk=criterion.pk %}">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm btn-outline-primary">{% trans "Bind" %}</button>
+                </form>
+                <a class="btn btn-sm btn-outline-secondary" href="{% url 'plugins:forward_netbox:forwardchangecriterion_edit' pk=criterion.pk %}?return_url={{ object.get_absolute_url|urlencode }}">{% trans "Edit" %}</a>
+              {% endif %}
+              {% if perms.forward_netbox.delete_forwardchangecriterion %}
+                <form method="post" class="d-inline" action="{% url 'plugins:forward_netbox:forwardchange_criterion_delete' pk=object.pk criterion_pk=criterion.pk %}">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm btn-outline-danger">{% trans "Delete" %}</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <p class="text-muted">{% trans "No criteria yet." %}</p>
+    {% endif %}
+    {% if perms.forward_netbox.add_forwardchangecriterion %}
+      <a class="btn btn-primary" href="{% url 'plugins:forward_netbox:forwardchangecriterion_add' %}?change={{ object.pk }}&return_url={{ object.get_absolute_url|urlencode }}">{% trans "Add criterion" %}</a>
+    {% endif %}
+  </div>
+</div>

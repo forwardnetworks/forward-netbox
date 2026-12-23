@@ -6,8 +6,9 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 
-from forward_netbox.models import ForwardIngestion
-from forward_netbox.models import ForwardSync
+from forward_netbox.ports.models import ForwardIngestion
+from forward_netbox.ports.models import ForwardSync
+from forward_netbox.utilities.tenancy import find_by_name
 
 
 def _job_log_entries(job):
@@ -31,6 +32,11 @@ class Command(BaseCommand):
     help = "Summarize warning and error logs for Forward single-branch jobs."
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--tenant",
+            default="",
+            help="Tenant name, when two tenants use the same source or sync name.",
+        )
         parser.add_argument("--sync-id", type=int, default=0)
         parser.add_argument("--sync-name", default="")
         parser.add_argument("--all-ingestions", action="store_true")
@@ -111,7 +117,7 @@ class Command(BaseCommand):
         if sync_id:
             sync = ForwardSync.objects.filter(pk=sync_id).first()
         else:
-            sync = ForwardSync.objects.filter(name=sync_name).first()
+            sync = find_by_name(ForwardSync, sync_name, options.get("tenant"))
         if sync is None:
             raise CommandError("Forward sync was not found.")
         return sync

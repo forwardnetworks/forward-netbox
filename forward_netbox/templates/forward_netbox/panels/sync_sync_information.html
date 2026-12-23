@@ -1,0 +1,100 @@
+{% load helpers %}
+{% load i18n %}
+<div class="card">
+  <h5 class="card-header">{% trans "Sync Information" %}</h5>
+  <div class="card-body">
+    <table class="table table-hover attr-table">
+      <tr>
+        <th scope="row">{% trans "Name" %}</th>
+        <td>{{ object.name }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Source" %}</th>
+        <td><a href="{{ object.source.get_absolute_url }}">{{ object.source.name }}</a></td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Status" %}</th>
+        <td>{{ object.get_status_display }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Current activity" %}</th>
+        <td>{{ object.get_sync_activity|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Last synced" %}</th>
+        <td>{{ object.last_synced|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Latest ingestion" %}</th>
+        <td>
+          {% if object.last_ingestion %}
+            <a href="{{ object.last_ingestion.get_absolute_url }}">{{ object.last_ingestion.name }}</a>
+          {% else %}
+            {{ ""|placeholder }}
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Network" %}</th>
+        <td>{{ object.get_network_id|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Snapshot Selection" %}</th>
+        <td>{{ object.get_snapshot_id|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Schedule" %}</th>
+        <td>{{ object.scheduled|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Interval" %}</th>
+        <td>{{ object.interval|placeholder }}</td>
+      </tr>
+      {% for schedule in standing_schedules %}
+      <tr>
+        <th scope="row">{{ schedule.label }} {% trans "schedule" %}</th>
+        <td>
+          {% if schedule.interval %}
+            {% trans "every" %} {{ schedule.interval }} {% trans "minutes" %}
+            {% if schedule.next_run %}
+              &mdash; {% trans "next" %} {{ schedule.next_run }}
+            {% elif not schedule.job %}
+              &mdash; <span class="text-warning">{% trans "no queued occurrence (self-heals on next sync run)" %}</span>
+            {% endif %}
+          {% else %}
+            <span class="text-muted">{% trans "orphaned schedule row (blank the field on the sync form to clear)" %}</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      <tr>
+        <th scope="row">{% trans "User" %}</th>
+        <td>{{ object.user|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Auto merge" %}</th>
+        <td>{{ object.auto_merge|yesno:"Yes,No" }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Drift Policy" %}</th>
+        <td>
+          {% if object.drift_policy %}
+            <a href="{{ object.drift_policy.get_absolute_url }}">{{ object.drift_policy }}</a>
+          {% else %}
+            {{ ""|placeholder }}
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Latest Validation" %}</th>
+        <td>
+          {% if latest_validation_run %}
+            <a href="{{ latest_validation_run.get_absolute_url }}">{{ latest_validation_run.get_status_display }}</a>
+          {% else %}
+            {{ ""|placeholder }}
+          {% endif %}
+        </td>
+      </tr>
+    </table>
+  </div>
+</div>

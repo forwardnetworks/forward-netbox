@@ -6,39 +6,23 @@
 # the executor wires the inputs from Forward NQE + the branch ORM and applies the
 # result.
 import re
-from ipaddress import ip_address
-from ipaddress import ip_interface
 
 from rq.timeouts import JobTimeoutException
 
+from ..ports.forward_api import get_device_management_ips
+from ..ports.forward_api import get_device_mgmt_tags
+from ..ports.tenancy import tenant_scope
+from .context_ip_copies import _host_ip
 from .context_ip_copies import apply_context_copies
 from .context_ip_copies import context_copies_enabled
 from .context_ip_copies import exclude_context_copies
 from .diagnostics import failure_classifier
-from .forward_api import get_device_management_ips
-from .forward_api import get_device_mgmt_tags
 from .interface_naming import parse_mgmt_tag
 from .interface_naming import resolve_mgmt_interface_names
 from .management_interfaces import management_interfaces_enabled
 
 PRIMARY_IP_FROM_MGMT_TAG_PARAMETER = "set_primary_ip_from_mgmt_tag"
 PRIMARY_IP_FROM_MANAGEMENT_IP_PARAMETER = "set_primary_ip_from_forward_management_ip"
-
-
-def _host_ip(value):
-    """Return the bare host IP (no mask) for an address string, or None."""
-    if not value:
-        return None
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        return ip_interface(text).ip
-    except ValueError:
-        try:
-            return ip_address(text)
-        except ValueError:
-            return None
 
 
 def _pick_lowest(ips, version):
@@ -289,7 +273,10 @@ def _branch_interface_ips(device_names):
 
     interface_ct = ObjectType.objects.get_for_model(Interface)
     by_name = {}
-    for device in Device.objects.filter(name__in=list(device_names)):
+    rules = tenant_scope.get()
+    for device in rules.visible(
+        rules.current(), Device.objects.filter(name__in=list(device_names))
+    ):
         by_name.setdefault(device.name, []).append(device)
 
     def interface_ips(device):
@@ -419,8 +406,11 @@ def _devices_sharing_management_address(unresolved, device_management_ips):
         if len(hosts) != 1:
             continue
         host = str(next(iter(hosts)))
+        rules = tenant_scope.get()
         for ip in exclude_context_copies(
-            IPAddress.objects.filter(address__net_host=host)
+            rules.visible(
+                rules.current(), IPAddress.objects.filter(address__net_host=host)
+            )
         )[:5]:
             owner = getattr(ip.assigned_object, "device", None)
             if owner is not None and owner.name != name:
@@ -475,7 +465,7 @@ def parse_device_reason_lines(messages):
     return outcomes
 
 
-def apply_primary_ip_from_mgmt_tags(executor, branch, *, snapshot_id):
+def apply_primary_ip_from_mgmt_tags(executor, branch, *, snapshot_id, request_id=None):
     """Set device primary_ip4/6 from Forward ``Mgmt_<iface>`` tags, in the branch.
 
     Runs after all workloads are staged (so interfaces + IPs exist in the branch)
@@ -486,8 +476,8 @@ def apply_primary_ip_from_mgmt_tags(executor, branch, *, snapshot_id):
     from netbox.context import current_request
     from netbox_branching.contextvars import active_branch
 
-    from .apply_engine_bulk import emit_branch_object_changes
-    from .branching import build_branch_request
+    from ..ports.bulk_apply import emit_branch_object_changes
+    from .branching import set_run_request
     from .sync_facade import device_tag_scope
 
     sync = executor.sync
@@ -535,9 +525,7 @@ def apply_primary_ip_from_mgmt_tags(executor, branch, *, snapshot_id):
         return 0
 
     current_branch = active_branch.get()
-    request_token = None
-    if current_request.get() is None:
-        request_token = current_request.set(build_branch_request(executor.user))
+    request_token = set_run_request(executor.user, request_id)
     try:
         active_branch.set(branch)
         try:

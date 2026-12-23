@@ -2,6 +2,7 @@ import hashlib
 import json
 import threading
 import time
+from datetime import datetime
 
 import httpx
 from django.core.cache import cache as django_cache
@@ -10,10 +11,35 @@ from forward_sdk.errors import ForwardError as SDKForwardError
 from forward_sdk.errors import ForwardTransportError as SDKForwardTransportError
 from rq.timeouts import JobTimeoutException
 
-from ..exceptions import ForwardClientError
-from ..exceptions import ForwardFetchBudgetExceededError
-from ..exceptions import ForwardLicenseTierError
-from ..exceptions import ForwardSyncError
+from ..ports.defaults import DEFAULT_FORWARD_API_REQUESTS_PER_MINUTE
+from ..ports.defaults import DEFAULT_FORWARD_API_TIMEOUT_SECONDS
+from ..ports.defaults import DEFAULT_FORWARD_SAAS_API_REQUESTS_PER_MINUTE
+from ..ports.defaults import DEFAULT_NQE_ASYNC_MAX_POLLS
+from ..ports.defaults import DEFAULT_NQE_ASYNC_POLL_INTERVAL_SECONDS
+from ..ports.defaults import DEFAULT_NQE_FETCH_ALL_MAX_PAGES
+from ..ports.defaults import DEFAULT_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
+from ..ports.defaults import DEFAULT_NQE_PAGE_SIZE
+from ..ports.defaults import (  # noqa: F401 - re-exported
+    DEFAULT_QUERY_DIAGNOSTICS_ENABLED,
+)
+from ..ports.defaults import DEFAULT_QUERY_FETCH_CONCURRENCY  # noqa: F401 - re-exported
+from ..ports.defaults import FORWARD_SAAS_API_HARD_BLOCK_REQUESTS_PER_MINUTE
+from ..ports.defaults import LATEST_COLLECTED_SNAPSHOT  # noqa: F401 - re-exported
+from ..ports.defaults import LATEST_PROCESSED_SNAPSHOT  # noqa: F401 - re-exported
+from ..ports.defaults import MAX_FORWARD_API_REQUESTS_PER_MINUTE
+from ..ports.defaults import MAX_NQE_ASYNC_MAX_POLLS
+from ..ports.defaults import MAX_NQE_ASYNC_POLL_INTERVAL_SECONDS
+from ..ports.defaults import MAX_NQE_FETCH_ALL_MAX_PAGES
+from ..ports.defaults import MAX_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
+from ..ports.defaults import MAX_NQE_PAGE_SIZE
+from ..ports.defaults import MAX_QUERY_FETCH_CONCURRENCY  # noqa: F401 - re-exported
+from ..ports.defaults import NETWORK_MAPS_ERROR
+from ..ports.defaults import NETWORK_MAPS_OK
+from ..ports.defaults import NETWORK_MAPS_REFUSED
+from ..ports.exceptions import ForwardClientError
+from ..ports.exceptions import ForwardFetchBudgetExceededError
+from ..ports.exceptions import ForwardLicenseTierError
+from ..ports.exceptions import ForwardSyncError
 from .forward_client_config import coerce_api_requests_per_minute
 from .forward_client_config import coerce_nqe_async_max_polls
 from .forward_client_config import coerce_nqe_async_poll_interval_seconds
@@ -23,22 +49,7 @@ from .forward_client_config import coerce_nqe_identical_full_page_streak_limit
 from .forward_client_config import coerce_nqe_page_size
 from .forward_client_config import coerce_retry_count
 from .forward_client_config import decrypt_client_password
-from .forward_client_config import DEFAULT_FORWARD_API_REQUESTS_PER_MINUTE
 from .forward_client_config import DEFAULT_FORWARD_API_RETRIES
-from .forward_client_config import DEFAULT_FORWARD_API_TIMEOUT_SECONDS
-from .forward_client_config import DEFAULT_FORWARD_SAAS_API_REQUESTS_PER_MINUTE
-from .forward_client_config import DEFAULT_NQE_ASYNC_MAX_POLLS
-from .forward_client_config import DEFAULT_NQE_ASYNC_POLL_INTERVAL_SECONDS
-from .forward_client_config import DEFAULT_NQE_FETCH_ALL_MAX_PAGES
-from .forward_client_config import DEFAULT_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
-from .forward_client_config import DEFAULT_NQE_PAGE_SIZE
-from .forward_client_config import FORWARD_SAAS_API_HARD_BLOCK_REQUESTS_PER_MINUTE
-from .forward_client_config import MAX_FORWARD_API_REQUESTS_PER_MINUTE
-from .forward_client_config import MAX_NQE_ASYNC_MAX_POLLS
-from .forward_client_config import MAX_NQE_ASYNC_POLL_INTERVAL_SECONDS
-from .forward_client_config import MAX_NQE_FETCH_ALL_MAX_PAGES
-from .forward_client_config import MAX_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
-from .forward_client_config import MAX_NQE_PAGE_SIZE
 from .forward_client_errors import NQE_RETRYABLE_OUTCOMES
 from .forward_client_errors import TRANSIENT_FORWARD_HTTP_STATUS_CODES
 from .forward_client_errors import translate_client_exception
@@ -75,14 +86,9 @@ __all__ = [
     "_RATE_LIMIT_LAST_REQUEST_AT",
 ]
 
-LATEST_PROCESSED_SNAPSHOT = "latestProcessed"
-LATEST_COLLECTED_SNAPSHOT = "latestCollected"
 # How many of the most recent processed snapshots to scan when resolving the
 # latestCollected selector before giving up.
 DEFAULT_LATEST_COLLECTED_SCAN_LIMIT = 10
-DEFAULT_QUERY_FETCH_CONCURRENCY = 10
-MAX_QUERY_FETCH_CONCURRENCY = 16
-DEFAULT_QUERY_DIAGNOSTICS_ENABLED = True
 NQE_QUERY_REPOSITORIES = {"org", "fwd"}
 NQE_LIBRARY_WRITE_ROLES = {"ADMIN", "OPERATOR"}
 
@@ -260,11 +266,10 @@ def get_networks(client):
         client._record_read_cache_hit()
         return [dict(item) for item in cached_networks]
     client._record_read_cache_miss()
-    sdk_networks = client._call_sdk(client._sdk_client.networks.list)
     networks = []
-    for item in sdk_networks or []:
-        network_id = str(item.id or "").strip()
-        name = str(item.name or "").strip()
+    for item in client.network_rows():
+        network_id = str(item.get("id") or "").strip()
+        name = str(item.get("name") or "").strip()
         if not network_id or not name:
             continue
         networks.append(
@@ -280,9 +285,6 @@ def get_networks(client):
     return networks
 
 
-NETWORK_MAPS_OK = "ok"
-NETWORK_MAPS_REFUSED = "refused"
-NETWORK_MAPS_ERROR = "error"
 _NETWORK_MAPS_DETAIL_LIMIT = 200
 
 
@@ -334,38 +336,69 @@ def get_network_maps(client, network_id):
     return result
 
 
+def _forward_list(payload, json_name):
+    """The named list of a maps response, as Forward's JSON (forward-sdk 26.12).
+
+    The SDK returns these unpublished routes as the JSON Forward sent: a dict
+    holding one list of dicts with camelCase keys. Any other shape is a changed
+    response and raises, so the caller reports an error instead of an empty,
+    apparently healthy, map list.
+    """
+    if not isinstance(payload, dict) or json_name not in payload:
+        raise ValueError(
+            f"unexpected network maps response: {type(payload).__name__} "
+            f"without {json_name!r}"
+        )
+    value = payload[json_name]
+    if not isinstance(value, list) or not all(isinstance(i, dict) for i in value):
+        raise ValueError(
+            f"unexpected network maps response: {json_name!r} is not a list of objects"
+        )
+    return value
+
+
+def _forward_timestamp(value):
+    """Forward's ISO 8601 time text in Python's ISO form; '' if absent or unreadable."""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    try:
+        return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).isoformat()
+    except ValueError:
+        return ""
+
+
 def _fill_network_maps(client, network_id, result):
     listed = client._call_sdk(
         client._sdk_client.network_maps.get_network_maps, network_id=network_id
     )
-    rows = list(getattr(listed, "maps", None) or [])
+    rows = _forward_list(listed, "maps")
     directory_by_map: dict[str, str] = {}
     try:
         directories = client._call_sdk(
             client._sdk_client.network_maps.get_network_map_directories,
             network_id=network_id,
         )
-        for directory in getattr(directories, "directories", None) or []:
-            for map_id in getattr(directory, "map_ids", None) or []:
-                directory_by_map[str(map_id)] = str(directory.path or "")
+        for directory in _forward_list(directories, "directories"):
+            path = str(directory.get("path") or "")
+            for map_id in directory.get("mapIds") or []:
+                directory_by_map[str(map_id)] = path
         result["directories_available"] = True
     except (ForwardSyncError, ValueError):
         # Folders depend on an org setting that may be off; the maps still list.
         pass
     for item in rows:
-        map_id = str(getattr(item, "id", "") or "").strip()
-        name = str(getattr(item, "name", "") or "").strip()
+        map_id = str(item.get("id") or "").strip()
+        name = str(item.get("name") or "").strip()
         if not map_id or not name:
             continue
-        updated_at = getattr(item, "updated_at", None)
         result["maps"].append(
             {
                 "id": map_id,
                 "name": name,
-                "pinned": bool(getattr(item, "pinned", None)),
+                "pinned": bool(item.get("pinned")),
                 "directory": directory_by_map.get(map_id, ""),
-                "created_by": str(getattr(item, "created_by", "") or ""),
-                "updated_at": updated_at.isoformat() if updated_at else "",
+                "created_by": str(item.get("createdBy") or ""),
+                "updated_at": _forward_timestamp(item.get("updatedAt")),
             }
         )
 
@@ -849,6 +882,37 @@ def get_classic_device_collection(client, network_id):
             continue
         collect_by_name[name] = getattr(device, "collect", True) is not False
     return collect_by_name
+
+
+def get_device_file(client, network_id, device_name, file_name, *, snapshot_id):
+    """The text of one file Forward collected from a device, in one snapshot.
+
+    ``GET /api/networks/{network}/devices/{device}/files/{file}?snapshotId=``
+    (permission VIEW_COLLECTED_FILES). The read is always pinned to the
+    snapshot the sync runs against: without one this refuses rather than read
+    Forward's latest. A 403, a 404 or any other HTTP failure raises
+    ``ForwardClientError``. Used by the opt-in Kubernetes sync
+    (`sync_kubernetes_fetch.py`) for Forward's generated Kubernetes tables,
+    which are internal and may change between Forward releases.
+    """
+    network_id = str(network_id or "").strip()
+    device_name = str(device_name or "").strip()
+    file_name = str(file_name or "").strip()
+    snapshot_id = str(snapshot_id or "").strip()
+    if not (network_id and device_name and file_name and snapshot_id):
+        raise ForwardClientError(
+            "get_device_file requires a network, a device, a file name and a "
+            "snapshot ID."
+        )
+    client._record_api_usage("device_file_calls")
+    text = client._call_sdk(
+        client._sdk_client.devices.file,
+        device_name,
+        file_name,
+        network_id=network_id,
+        snapshot_id=snapshot_id,
+    )
+    return "" if text is None else str(text)
 
 
 def get_snapshot_metrics(client, snapshot_id):
@@ -1540,6 +1604,24 @@ class ForwardClient:
 
     def _throttle_request(self):
         self._throttle.throttle()
+
+    def network_rows(self):
+        """Every network this login can see, as the JSON Forward sent.
+
+        Not `networks.list`: forward-sdk 26.12.0 requires `creator` and
+        `creatorId` on each network, and Forward sends null for a deleted
+        account, so one such network rejected the whole list. `call` is the
+        SDK's own request path, with the same auth, proxy, TLS, retry and
+        errors.
+        """
+        rows = self._call_sdk(self._sdk_client.call, "getNetworks")
+        if rows is None:
+            return []
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            raise ForwardSyncError(
+                "Forward returned an unexpected network list: not a list of objects."
+            )
+        return rows
 
     def _call_sdk(self, fn, *args, **kwargs):
         """Call an `forward-sdk` service method, translating its exceptions.

@@ -6,11 +6,11 @@
 # cryptography backs at-rest credential encryption (Fernet); it ships with NetBox
 # but is pinned here for audit/reproducibility.
 cryptography==50.0.2
-forward-sdk==0.1.40
+forward-sdk==26.12.0
 httpx==0.28.1
 netbox-cisco-aci==0.4.0
 netbox-dlm==0.10.1
-netboxlabs-netbox-branching==1.2.3
+netboxlabs-netbox-branching==1.3.0b1
 netbox-peering-manager==0.3.1
 netbox-routing==0.5.1
 netbox-validity==3.6.1

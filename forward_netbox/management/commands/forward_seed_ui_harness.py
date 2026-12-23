@@ -8,23 +8,31 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 from django.utils import timezone
+from tenancy.models import Tenant
 
-from forward_netbox.choices import forward_configured_models
-from forward_netbox.choices import ForwardSourceDeploymentChoices
-from forward_netbox.choices import ForwardSourceStatusChoices
-from forward_netbox.choices import ForwardSyncStatusChoices
-from forward_netbox.choices import ForwardValidationStatusChoices
-from forward_netbox.models import ForwardDriftPolicy
-from forward_netbox.models import ForwardIngestion
-from forward_netbox.models import ForwardIngestionIssue
-from forward_netbox.models import ForwardNQEMap
-from forward_netbox.models import ForwardOwnershipReconciliation
-from forward_netbox.models import ForwardSource
-from forward_netbox.models import ForwardSync
-from forward_netbox.models import ForwardValidationRun
+from forward_netbox.ports.choices import forward_configured_models
+from forward_netbox.ports.choices import ForwardSourceDeploymentChoices
+from forward_netbox.ports.choices import ForwardSourceStatusChoices
+from forward_netbox.ports.choices import ForwardSyncStatusChoices
+from forward_netbox.ports.choices import ForwardValidationStatusChoices
+from forward_netbox.ports.forward_api import LATEST_PROCESSED_SNAPSHOT
+from forward_netbox.ports.models import ForwardDriftPolicy
+from forward_netbox.ports.models import ForwardIngestion
+from forward_netbox.ports.models import ForwardIngestionIssue
+from forward_netbox.ports.models import ForwardNQEMap
+from forward_netbox.ports.models import ForwardOwnershipReconciliation
+from forward_netbox.ports.models import ForwardSource
+from forward_netbox.ports.models import ForwardSync
+from forward_netbox.ports.models import ForwardValidationRun
 from forward_netbox.utilities.crypto import encrypt_secret
-from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
 from forward_netbox.utilities.ownership import required_ownership_domains
+
+
+def _fixture_tenant():
+    """The harness runs on a throwaway database that has no tenant of its own."""
+    return Tenant.objects.get_or_create(
+        slug="forward-fixture", defaults={"name": "Forward fixture"}
+    )[0]
 
 
 class Command(BaseCommand):
@@ -118,6 +126,7 @@ class Command(BaseCommand):
     def _ensure_source(self, *, source_name, network_id):
         source, _ = ForwardSource.objects.update_or_create(
             name=source_name,
+            tenant=_fixture_tenant(),
             defaults={
                 "type": ForwardSourceDeploymentChoices.CUSTOM,
                 # The harness runs scripts/ui/forward_stub.py in the container, so the
@@ -164,6 +173,7 @@ class Command(BaseCommand):
 
         sync, _ = ForwardSync.objects.update_or_create(
             name=sync_name,
+            tenant_id=source.tenant_id,
             defaults={
                 "source": source,
                 "status": ForwardSyncStatusChoices.COMPLETED,

@@ -6,7 +6,7 @@ from typing import Iterable
 
 from rq.timeouts import JobTimeoutException
 
-from .forward_api import run_nqe_query
+from ..ports.forward_api import run_nqe_query
 
 
 @dataclass(frozen=True)

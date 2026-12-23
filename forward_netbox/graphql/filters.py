@@ -4,7 +4,7 @@ from netbox.graphql.filters import PrimaryModelFilter
 from strawberry_django import BaseFilterLookup
 from strawberry_django import StrFilterLookup
 
-from forward_netbox import models
+from forward_netbox.ports import models
 
 __all__ = (
     "ForwardChangeApprovalRuleFilter",

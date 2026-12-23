@@ -484,6 +484,27 @@ MODEL_SYNC_CONTRACTS: dict[str, ModelSyncContract] = {
             ),
         ),
     ),
+    # The opt-in VMware sync (sync_vmware.py, sync_vmware_fetch.py). The rows are
+    # planned from the VMware queries together and keep the query's own field
+    # names, so a map bound to those queries passes the shape check: a cluster is
+    # one vCenter row (`name`), a virtual machine one merged name (`name`), and a
+    # VM interface one NIC of a virtual machine (`name` is the virtual machine,
+    # `macAddress` the NIC; the interface is named from the MAC).
+    "virtualization.cluster": ModelSyncContract(
+        required_fields=("name",),
+        allowed_coalesce_fields=("name",),
+        default_coalesce_fields=(("name",),),
+    ),
+    "virtualization.virtualmachine": ModelSyncContract(
+        required_fields=("name",),
+        allowed_coalesce_fields=("name",),
+        default_coalesce_fields=(("name",),),
+    ),
+    "virtualization.vminterface": ModelSyncContract(
+        required_fields=("name", "macAddress"),
+        allowed_coalesce_fields=("name", "macAddress"),
+        default_coalesce_fields=(("name", "macAddress"),),
+    ),
 }
 
 

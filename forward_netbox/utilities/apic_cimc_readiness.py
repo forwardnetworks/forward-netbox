@@ -33,7 +33,7 @@ select {
 
 def audit_apic_cimc_readiness(sync, client=None):
     from ..exceptions import ForwardSyncError
-    from .forward_api import run_nqe_query
+    from ..ports.forward_api import run_nqe_query
 
     network_id = sync.get_network_id()
     if not network_id:

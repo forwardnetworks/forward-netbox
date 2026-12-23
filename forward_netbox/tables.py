@@ -8,19 +8,19 @@ from netbox.tables import columns
 from netbox.tables import NetBoxTable
 from netbox_branching.models import ChangeDiff
 
-from .models import ForwardChange
-from .models import ForwardChangeCriterion
-from .models import ForwardChangePolicy
-from .models import ForwardChangeValidationPolicy
-from .models import ForwardChangeValidationRun
-from .models import ForwardDeviceAnalysis
-from .models import ForwardDriftPolicy
-from .models import ForwardIngestion
-from .models import ForwardIngestionIssue
-from .models import ForwardNQEMap
-from .models import ForwardSource
-from .models import ForwardSync
-from .models import ForwardValidationRun
+from .ports.models import ForwardChange
+from .ports.models import ForwardChangeCriterion
+from .ports.models import ForwardChangePolicy
+from .ports.models import ForwardChangeValidationPolicy
+from .ports.models import ForwardChangeValidationRun
+from .ports.models import ForwardDeviceAnalysis
+from .ports.models import ForwardDriftPolicy
+from .ports.models import ForwardIngestion
+from .ports.models import ForwardIngestionIssue
+from .ports.models import ForwardNQEMap
+from .ports.models import ForwardSource
+from .ports.models import ForwardSync
+from .ports.models import ForwardValidationRun
 from .utilities.json_safe import json_safe_value
 
 
@@ -39,13 +39,31 @@ DIFF_BUTTON = """
 
 class ForwardSourceTable(NetBoxTable):
     name = tables.Column(linkify=True)
+    tenant = tables.Column(linkify=True)
     status = columns.ChoiceFieldColumn()
     type = columns.ChoiceFieldColumn()
 
     class Meta(NetBoxTable.Meta):
         model = ForwardSource
-        fields = ("pk", "name", "status", "type", "url", "description", "last_synced")
-        default_columns = ("pk", "name", "status", "type", "url", "last_synced")
+        fields = (
+            "pk",
+            "name",
+            "tenant",
+            "status",
+            "type",
+            "url",
+            "description",
+            "last_synced",
+        )
+        default_columns = (
+            "pk",
+            "name",
+            "tenant",
+            "status",
+            "type",
+            "url",
+            "last_synced",
+        )
 
 
 class ForwardNQEMapTable(NetBoxTable):

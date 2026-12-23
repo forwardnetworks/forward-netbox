@@ -30,6 +30,7 @@ from collections import Counter
 
 from django.db.models import Q
 from rq.timeouts import JobTimeoutException
+from ..ports.tenancy import tenant_scope
 
 # One SELECT per this many candidate keys. Large enough that a normal batch is
 # a single query, small enough that a 10,000-row shard does not build one
@@ -248,6 +249,11 @@ def _annotate(exc, model, *, create_objects, update_objects, using, limit):
                     break
             if len(conflicting_pks) >= limit:
                 break
+
+    if conflicting_pks and not tenant_scope.get().may_show(
+        list(model.objects.using(using).filter(pk__in=conflicting_pks))
+    ):
+        conflicting_pks = []
 
     if duplicate_keys:
         diagnosis["conflict_kind"] = "in_batch_duplicate"

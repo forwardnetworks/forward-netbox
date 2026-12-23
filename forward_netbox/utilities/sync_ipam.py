@@ -3,12 +3,15 @@ from ipaddress import ip_interface
 from django.core.exceptions import ObjectDoesNotExist
 from rq.timeouts import JobTimeoutException
 
-from ..exceptions import ForwardDependencySkipError
-from ..exceptions import ForwardSearchError
-from .context_ip_copies import exclude_context_copies
-from .context_ip_copies import role_for_new_address
-from .sync_reporting import record_issue
-from .sync_reporting import UNOWNED_PRIMARY_IP_HOLDER_REASON
+from ..ports.exceptions import ForwardDependencySkipError
+from ..ports.exceptions import ForwardSearchError
+from ..ports.tenancy import tenant_scope
+from ..ports.writer_constants import UNOWNED_PRIMARY_IP_HOLDER_REASON
+from ..ports.writer_services import exclude_context_copies
+from ..ports.writer_services import record_issue
+from ..ports.writer_services import role_for_new_address
+from .sync_primitives import record_vlan_row_out_of_range
+from .sync_primitives import vlan_id_in_range
 
 
 def delete_ipam_vlan(runner, row):
@@ -23,11 +26,14 @@ def delete_ipam_vlan(runner, row):
         from dcim.models import Site
 
         site = runner._get_unique_or_raise(Site, {"name": row["site"]})
-    if site is None or row.get("vid") in (None, ""):
+    # A VLAN id NetBox cannot store was skipped on apply, so NetBox holds no
+    # such VLAN and there is nothing to delete.
+    vid = vlan_id_in_range(row.get("vid"))
+    if site is None or vid is None:
         return False
     return runner._delete_by_coalesce(
         VLAN,
-        [{"site": site, "vid": int(row["vid"])}],
+        [{"site": site, "vid": vid}],
     )
 
 
@@ -95,6 +101,7 @@ def delete_ipam_fhrpgroup(runner, row):
             group=group,
         ).first()
         if assignment is not None:
+            tenant_scope.get().guard_delete(runner.sync, assignment)
             assignment.delete()
             deleted = True
 
@@ -116,21 +123,28 @@ def delete_ipam_fhrpgroup(runner, row):
             and ip_address.assigned_object_type_id == fhrp_ct.pk
             and ip_address.assigned_object_id == group.pk
         ):
+            tenant_scope.get().guard_delete(runner.sync, ip_address)
             ip_address.delete()
             deleted = True
+        tenant_scope.get().guard_delete(runner.sync, group)
         group.delete()
         deleted = True
     return deleted
 
 
 def apply_ipam_vlan(runner, row):
+    # Checked before the site is ensured: a row NetBox cannot store creates nothing.
+    vid = vlan_id_in_range(row.get("vid"))
+    if vid is None:
+        record_vlan_row_out_of_range(runner, row)
+        return False
     site = (
         runner._ensure_site({"name": row["site"], "slug": row["site_slug"]})
         if row.get("site")
         else None
     )
     runner._ensure_vlan(
-        vid=int(row["vid"]),
+        vid=vid,
         name=row["name"],
         status=row["status"],
         site=site,
@@ -626,10 +640,15 @@ def apply_ipam_ipaddress(runner, row):
         # same host. _get_unique_or_raise would fail the row; instead resolve
         # deterministically — prefer the copy already on this interface, else the
         # lowest pk — and warn so the duplicate is visible without breaking sync.
-        global_matches = list(
+        rules = tenant_scope.get()
+        scope = rules.scope_of(runner)
+        global_matches = rules.matching(
+            scope,
             exclude_context_copies(
                 IPAddress.objects.filter(address__net_host=host_ip, vrf__isnull=True)
-            ).order_by("pk")
+            ),
+            {"address__net_host": host_ip},
+            limit=None,
         )
         if len(global_matches) > 1:
             runner._record_aggregated_skip_warning(
@@ -659,9 +678,11 @@ def apply_ipam_ipaddress(runner, row):
                 assigned_object_id=interface.pk,
                 role=role_for_new_address(runner, row["address"], None),
             )
+            rules.stamp(scope, existing)
             existing.full_clean()
             existing.save()
             return True
+        rules.admit(scope, existing)
         desired_assigned_object_type = desired_type
         update_fields = []
         if str(existing.address) != str(row["address"]):
@@ -741,7 +762,7 @@ def _site_relabel_partners(runner):
     sync = getattr(runner, "sync", None)
     if isinstance(getattr(sync, "pk", None), int):
         try:
-            from .scope_reconciliation import site_relabel_pairs
+            from ..ports.writer_services import site_relabel_pairs
 
             report = site_relabel_pairs(sync, check_protecting=False)
             for entry in [*report["pairs"], *report["held"]]:
@@ -874,7 +895,7 @@ def _release_plan(runner, ip_address, destination_device_id):
     from django.db.models import Q
     from netbox_branching.contextvars import active_branch
 
-    from ..models import ForwardDeviceIdentity
+    from ..ports.models import ForwardDeviceIdentity
 
     unevaluated = {"releases": [], "unowned_holder_ids": [], "evaluated": False}
     if active_branch.get() is None or getattr(ip_address, "pk", None) is None:

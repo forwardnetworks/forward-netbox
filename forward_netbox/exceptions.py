@@ -5,6 +5,10 @@ class ForwardSyncError(Exception):
     """Base exception for Forward sync failures."""
 
 
+class ForwardTenantMissingError(ForwardSyncError):
+    """The run was refused before any write: no tenant, or no active user."""
+
+
 class ForwardShardResolutionError(_CoreSyncError):
     """Raised when a resumed shard's claimed index cannot be resolved against the
     rebuilt plan.

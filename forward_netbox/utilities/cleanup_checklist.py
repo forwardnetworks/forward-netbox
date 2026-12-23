@@ -12,7 +12,6 @@
 DELETES_AFTER_REVIEW = "deletes after you review"
 NO_DELETE_FIX_IN_FORWARD = "no delete: fix in Forward"
 NO_DELETE_FIX_IN_NETBOX = "no delete: fix in NetBox"
-NO_DELETE_AUTOMATIC = "no action: clears itself"
 
 
 def _count(value):

@@ -6,11 +6,10 @@
 # APIs (not device NQE); see forward_netbox/queries/forward_device_analysis.nqe.
 from pathlib import Path
 
-from .forward_api import run_nqe_query
+from ..ports.forward_api import run_nqe_query
 from .post_sync import current_post_sync_snapshot
 from .scope_reconciliation import _collection_failure_reason
 
-ANALYSIS_QUERY_NAME = "Forward Device Analysis"
 ANALYSIS_QUERY_PATH = (
     Path(__file__).resolve().parents[1] / "queries" / "forward_device_analysis.nqe"
 )

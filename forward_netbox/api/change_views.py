@@ -31,30 +31,18 @@ from .change_serializers import ForwardChangeValidationPolicySerializer
 from .change_serializers import ForwardChangeValidationResultSerializer
 from .change_serializers import ForwardChangeValidationRuleSerializer
 from .change_serializers import ForwardChangeValidationRunSerializer
-from forward_netbox.filtersets import ForwardChangeApprovalRuleFilterSet
-from forward_netbox.filtersets import ForwardChangeCommentFilterSet
-from forward_netbox.filtersets import ForwardChangeCriterionFilterSet
-from forward_netbox.filtersets import ForwardChangeEvidenceFilterSet
-from forward_netbox.filtersets import ForwardChangeFilterSet
-from forward_netbox.filtersets import ForwardChangePolicyFilterSet
-from forward_netbox.filtersets import ForwardChangePolicyRuleFilterSet
-from forward_netbox.filtersets import ForwardChangeReviewFilterSet
-from forward_netbox.filtersets import ForwardChangeValidationPolicyFilterSet
-from forward_netbox.filtersets import ForwardChangeValidationResultFilterSet
-from forward_netbox.filtersets import ForwardChangeValidationRuleFilterSet
-from forward_netbox.filtersets import ForwardChangeValidationRunFilterSet
-from forward_netbox.models import ForwardChange
-from forward_netbox.models import ForwardChangeApprovalRule
-from forward_netbox.models import ForwardChangeComment
-from forward_netbox.models import ForwardChangeCriterion
-from forward_netbox.models import ForwardChangeEvidence
-from forward_netbox.models import ForwardChangePolicy
-from forward_netbox.models import ForwardChangePolicyRule
-from forward_netbox.models import ForwardChangeReview
-from forward_netbox.models import ForwardChangeValidationPolicy
-from forward_netbox.models import ForwardChangeValidationResult
-from forward_netbox.models import ForwardChangeValidationRule
-from forward_netbox.models import ForwardChangeValidationRun
+from forward_netbox.ports.models import ForwardChange
+from forward_netbox.ports.models import ForwardChangeApprovalRule
+from forward_netbox.ports.models import ForwardChangeComment
+from forward_netbox.ports.models import ForwardChangeCriterion
+from forward_netbox.ports.models import ForwardChangeEvidence
+from forward_netbox.ports.models import ForwardChangePolicy
+from forward_netbox.ports.models import ForwardChangePolicyRule
+from forward_netbox.ports.models import ForwardChangeReview
+from forward_netbox.ports.models import ForwardChangeValidationPolicy
+from forward_netbox.ports.models import ForwardChangeValidationResult
+from forward_netbox.ports.models import ForwardChangeValidationRule
+from forward_netbox.ports.models import ForwardChangeValidationRun
 
 
 class ActionResultSerializer(serializers.Serializer):
@@ -164,7 +152,7 @@ class ForwardChangeViewSet(NetBoxModelViewSet):
         "source", "branch", "requester"
     ).prefetch_related("devices__device")
     serializer_class = ForwardChangeSerializer
-    filterset_class = ForwardChangeFilterSet
+    filterset_class = None
 
     def perform_create(self, serializer):
         serializer.validated_data["requester"] = self.request.user
@@ -347,7 +335,7 @@ class ForwardChangeViewSet(NetBoxModelViewSet):
         url_path="workspace/create",
     )
     def workspace_create(self, request, pk=None):
-        from forward_netbox.change_control.workspace import create_workspace
+        from forward_netbox.ports.change_workflow import create_workspace
 
         return self._act(
             request,
@@ -364,7 +352,7 @@ class ForwardChangeViewSet(NetBoxModelViewSet):
         url_path="workspace/adopt",
     )
     def workspace_adopt(self, request, pk=None):
-        from forward_netbox.change_control.workspace import adopt_workspace
+        from forward_netbox.ports.change_workflow import adopt_workspace
 
         return self._act(
             request,
@@ -384,7 +372,7 @@ class ForwardChangeViewSet(NetBoxModelViewSet):
         url_path="workspace/refresh",
     )
     def workspace_refresh(self, request, pk=None):
-        from forward_netbox.change_control.workspace import refresh_snapshots
+        from forward_netbox.ports.forward_workspace import refresh_snapshots
 
         return self._act(
             request,
@@ -401,7 +389,7 @@ class ForwardChangeViewSet(NetBoxModelViewSet):
         url_path="workspace/collect",
     )
     def workspace_collect(self, request, pk=None):
-        from forward_netbox.change_control.workspace import collect_snapshot
+        from forward_netbox.ports.change_workflow import collect_snapshot
 
         return self._act(
             request,
@@ -423,7 +411,7 @@ class ForwardChangeViewSet(NetBoxModelViewSet):
         url_path="proposal",
     )
     def proposal(self, request, pk=None):
-        from forward_netbox.change_control.predict import save_proposal
+        from forward_netbox.ports.change_workflow import save_proposal
 
         return self._act(
             request,
@@ -443,7 +431,7 @@ class ForwardChangeViewSet(NetBoxModelViewSet):
         url_path="predict",
     )
     def predict(self, request, pk=None):
-        from forward_netbox.change_control.predict import start_prediction
+        from forward_netbox.ports.change_workflow import start_prediction
 
         return self._act(
             request,
@@ -465,7 +453,7 @@ class ForwardChangeViewSet(NetBoxModelViewSet):
         url_path="predict/refresh",
     )
     def predict_refresh(self, request, pk=None):
-        from forward_netbox.change_control.predict import refresh_prediction
+        from forward_netbox.ports.change_workflow import refresh_prediction
 
         return self._act(
             request,
@@ -482,7 +470,9 @@ class ForwardChangeViewSet(NetBoxModelViewSet):
         url_path="evidence/baseline",
     )
     def evidence_baseline(self, request, pk=None):
-        from forward_netbox.change_control.choices import ForwardEvidencePhaseChoices
+        from forward_netbox.ports.change_control_choices import (
+            ForwardEvidencePhaseChoices,
+        )
         from forward_netbox.change_control.runner import record_evidence
 
         return self._act(
@@ -606,13 +596,13 @@ class ForwardChangeViewSet(NetBoxModelViewSet):
 class ForwardChangePolicyViewSet(NetBoxModelViewSet):
     queryset = ForwardChangePolicy.objects.all()
     serializer_class = ForwardChangePolicySerializer
-    filterset_class = ForwardChangePolicyFilterSet
+    filterset_class = None
 
 
 class ForwardChangePolicyRuleViewSet(NetBoxModelViewSet):
     queryset = ForwardChangePolicyRule.objects.select_related("policy")
     serializer_class = ForwardChangePolicyRuleSerializer
-    filterset_class = ForwardChangePolicyRuleFilterSet
+    filterset_class = None
 
 
 class ForwardChangeApprovalRuleViewSet(NetBoxModelViewSet):
@@ -620,13 +610,13 @@ class ForwardChangeApprovalRuleViewSet(NetBoxModelViewSet):
         "policy"
     ).prefetch_related("groups", "reviewers")
     serializer_class = ForwardChangeApprovalRuleSerializer
-    filterset_class = ForwardChangeApprovalRuleFilterSet
+    filterset_class = None
 
 
 class ForwardChangeCriterionViewSet(NetBoxModelViewSet):
     queryset = ForwardChangeCriterion.objects.select_related("change")
     serializer_class = ForwardChangeCriterionSerializer
-    filterset_class = ForwardChangeCriterionFilterSet
+    filterset_class = None
 
     # The freeze is re-checked with the change locked: the serializer checked it
     # without a lock, and a staging or an evidence write may have landed since.
@@ -687,13 +677,13 @@ class ForwardChangeCriterionViewSet(NetBoxModelViewSet):
 class ForwardChangeEvidenceViewSet(NetBoxReadOnlyModelViewSet):
     queryset = ForwardChangeEvidence.objects.select_related("criterion__change")
     serializer_class = ForwardChangeEvidenceSerializer
-    filterset_class = ForwardChangeEvidenceFilterSet
+    filterset_class = None
 
 
 class ForwardChangeReviewViewSet(NetBoxReadOnlyModelViewSet):
     queryset = ForwardChangeReview.objects.select_related("change", "reviewer")
     serializer_class = ForwardChangeReviewSerializer
-    filterset_class = ForwardChangeReviewFilterSet
+    filterset_class = None
 
 
 class ForwardChangeCommentViewSet(NetBoxReadOnlyModelViewSet):
@@ -701,7 +691,7 @@ class ForwardChangeCommentViewSet(NetBoxReadOnlyModelViewSet):
         "change", "author", "resolved_by"
     ).prefetch_related("replies__author")
     serializer_class = ForwardChangeCommentSerializer
-    filterset_class = ForwardChangeCommentFilterSet
+    filterset_class = None
 
 
 class ForwardChangeValidationPolicyViewSet(NetBoxModelViewSet):
@@ -709,7 +699,7 @@ class ForwardChangeValidationPolicyViewSet(NetBoxModelViewSet):
         "sites", "regions", "site_groups", "device_roles", "platforms", "scope_tags"
     )
     serializer_class = ForwardChangeValidationPolicySerializer
-    filterset_class = ForwardChangeValidationPolicyFilterSet
+    filterset_class = None
 
     @extend_schema(responses={200: OpenApiResponse(description="The policy as JSON")})
     @action(detail=True, methods=["get"], url_path="export")
@@ -763,7 +753,7 @@ class ForwardChangeValidationPolicyViewSet(NetBoxModelViewSet):
 class ForwardChangeValidationRuleViewSet(NetBoxModelViewSet):
     queryset = ForwardChangeValidationRule.objects.select_related("policy")
     serializer_class = ForwardChangeValidationRuleSerializer
-    filterset_class = ForwardChangeValidationRuleFilterSet
+    filterset_class = None
 
 
 class ForwardChangeValidationRunViewSet(NetBoxReadOnlyModelViewSet):
@@ -771,7 +761,7 @@ class ForwardChangeValidationRunViewSet(NetBoxReadOnlyModelViewSet):
         "change", "policy", "started_by"
     )
     serializer_class = ForwardChangeValidationRunSerializer
-    filterset_class = ForwardChangeValidationRunFilterSet
+    filterset_class = None
 
     @extend_schema(request=_NoBody, responses={200: ActionResultSerializer})
     @action(
@@ -799,4 +789,4 @@ class ForwardChangeValidationRunViewSet(NetBoxReadOnlyModelViewSet):
 class ForwardChangeValidationResultViewSet(NetBoxReadOnlyModelViewSet):
     queryset = ForwardChangeValidationResult.objects.select_related("run", "rule")
     serializer_class = ForwardChangeValidationResultSerializer
-    filterset_class = ForwardChangeValidationResultFilterSet
+    filterset_class = None

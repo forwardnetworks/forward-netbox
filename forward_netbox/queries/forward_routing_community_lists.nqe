@@ -12,6 +12,8 @@
  * `device_count` how many define it identically. Nothing is dropped and shared policy appears once.
  */
 
+import "netbox_utilities";
+
 clRegex = re`^ip community-list(?: (?<form>standard|expanded|regexp))? (?<name>\S+)(?: seq (?<seq:Integer>\d+))? (?<action>permit|deny) (?<body>.+)$`;
 tokenRegex = re`(?<token>\S+)`;
 
@@ -27,6 +29,7 @@ entries =
   let form = (if isPresent(m.data.form) then (if m.data.form == "standard" then "standard" else "expanded") else "unqualified")
   foreach community in (if form == "expanded" then [m.data.body] else (foreach t in regexMatches(m.data.body, tokenRegex) select t.data.token))
   select {
+    kubernetes_pod: isKubernetesPod(device),
     device: device.name,
     name: m.data.name,
     form: form,
@@ -73,6 +76,7 @@ where isEmpty(forward_netbox_shard_keys) || r.object_name in forward_netbox_shar
 foreach e in entries
 where e.device == r.rep && toLowerCase(e.name) == r.key
 select {
+  kubernetes_pod: e.kubernetes_pod,
   name: r.object_name,
   list_name: r.name,
   device: r.rep,

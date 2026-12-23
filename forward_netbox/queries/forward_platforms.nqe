@@ -8,6 +8,7 @@ import "netbox_utilities";
 @query
 f(forward_netbox_shard_keys: List<String>) =
 foreach device in network.devices
+where !isKubernetesPod(device)
 where device.snapshotInfo.result == DeviceSnapshotResult.completed
 where device.platform.vendor != Vendor.FORWARD_CUSTOM
 /* Every CONSUMER of a platform name - devices, software versions, the DLM

@@ -1,22 +1,22 @@
 from collections import Counter
 
+from django.apps import apps
 from django.conf import settings
 
-from .. import NetboxForwardConfig
 from ..choices import forward_configured_models
 from ..choices import ForwardDiffFallbackModeChoices
+from ..ports.forward_api import DEFAULT_NQE_PAGE_SIZE
 from .branch_budget import apply_dependency_dry_run
 from .branch_budget import DEFAULT_MODEL_CHANGE_DENSITY
 from .density_learning import density_profile_summary
 from .execution_telemetry import _build_query_mode_summary
-from .forward_api import DEFAULT_NQE_PAGE_SIZE
 from .model_contracts import architecture_contract_for_model
 from .runtime_guidance import configured_rq_default_timeout
 from .runtime_guidance import effective_forward_job_timeout
 from .runtime_guidance import source_pushdown_alert_thresholds
 from .runtime_guidance import source_query_fetch_concurrency
 from .runtime_guidance import source_timeout_seconds
-from .sync_primitives import DEPENDENCY_PARENT_DEVICE_MODELS
+from .writer_shared_constants import DEPENDENCY_PARENT_DEVICE_MODELS
 
 
 DEPENDENCY_PREFLIGHT_RULES = (
@@ -109,7 +109,7 @@ def runtime_summary(sync):
         branch_plugin_available = False
     parameters = sync.parameters or {}
     return {
-        "plugin_version": NetboxForwardConfig.version,
+        "plugin_version": apps.get_app_config("forward_netbox").version,
         "netbox_version": getattr(settings, "VERSION", ""),
         "branching_available": branch_plugin_available,
         "auto_merge": bool(sync.auto_merge),

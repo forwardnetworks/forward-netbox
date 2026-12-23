@@ -3,22 +3,32 @@ import json
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 
-from forward_netbox.models import ForwardSync
+from forward_netbox.ports.models import ForwardSync
 from forward_netbox.utilities.logging import SyncLogging
 from forward_netbox.utilities.scope_ipam_audit import audit_global_ipam_scope
+from forward_netbox.utilities.scope_ipam_audit import DELETE_CAUTION
 from forward_netbox.utilities.scope_ipam_audit import GLOBAL_IPAM_AUDIT_MODELS
+from forward_netbox.utilities.scope_ipam_audit import OUT_OF_SCOPE_CAUTION
+from forward_netbox.utilities.tenancy import find_by_name
 
 
 class Command(BaseCommand):
     help = (
         "Read-only audit of network-global IPAM (prefixes, VLANs, VRFs) that a "
-        "sync's Forward fetch no longer reports. Device-tag scope prune is "
-        "device-derived and never removes these global objects, so this reports "
-        "NetBox objects whose identity is absent from the latest Forward result "
-        "as review candidates. It never deletes anything."
+        "sync's complete Forward result does not report. The result covers the "
+        "devices in the sync's scope, so an object found only on devices the "
+        "device-tag filters leave out is listed too. Device-tag scope prune "
+        "is device-derived and never removes these global objects, so this "
+        "reports them as review candidates. A model whose complete result cannot "
+        "be had is reported as not measured. It never deletes anything."
     )
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--tenant",
+            default="",
+            help="Tenant name, when two tenants use the same source or sync name.",
+        )
         parser.add_argument("--sync-id", type=int, default=0)
         parser.add_argument("--sync-name", default="")
         parser.add_argument(
@@ -34,7 +44,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--fail-on-stale",
             action="store_true",
-            help="Exit non-zero when any NetBox global IPAM is absent from Forward.",
+            help=(
+                "Exit non-zero when any NetBox global IPAM is absent from Forward, "
+                "or a model is not measured."
+            ),
         )
 
     def handle(self, *args, **options):
@@ -70,20 +83,29 @@ class Command(BaseCommand):
             models=requested or None,
             sample_limit=int(options["limit"] or 20),
         )
-        payload["remediation"] = (
-            ""
-            if not payload["total_stale"]
-            else (
+        remediation = []
+        if payload["total_stale"]:
+            remediation.append(
                 f"{payload['total_stale']} NetBox global IPAM object(s) are absent "
-                "from the latest Forward fetch. Device-tag scope prune does not "
+                "from the complete Forward result. Device-tag scope prune does not "
                 "remove global IPAM (prefixes/VLANs/VRFs are not device-owned). "
                 "Review the `stale_sample` per model and delete confirmed-stale "
-                "objects manually in NetBox; nothing is deleted automatically."
+                "objects manually in NetBox; nothing is deleted automatically. "
+                f"{OUT_OF_SCOPE_CAUTION} {DELETE_CAUTION}"
             )
-        )
+        if payload["not_measured"]:
+            remediation.append(
+                f"{', '.join(payload['not_measured'])} not measured, so nothing "
+                "there is judged stale or current. See `reason` per model, fix "
+                "the cause and run the audit again."
+            )
+        payload["remediation"] = " ".join(remediation)
         self.stdout.write(json.dumps(payload, indent=2, default=str))
 
-        if options["fail_on_stale"] and payload["total_stale"]:
+        # An unmeasured model has not passed the check.
+        if options["fail_on_stale"] and (
+            payload["total_stale"] or payload["not_measured"]
+        ):
             raise SystemExit(1)
 
     def _resolve_sync(self, options):
@@ -92,5 +114,5 @@ class Command(BaseCommand):
         if sync_id:
             return ForwardSync.objects.filter(pk=sync_id).first()
         if sync_name:
-            return ForwardSync.objects.filter(name=sync_name).first()
+            return find_by_name(ForwardSync, sync_name, options.get("tenant"))
         return ForwardSync.objects.order_by("-id").first()

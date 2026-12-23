@@ -21,6 +21,7 @@ from django.contrib.contenttypes.models import ContentType  # noqa: E402
 from django.test import Client  # noqa: E402
 from django.urls import reverse  # noqa: E402
 
+from tenancy.models import Tenant  # noqa: E402
 from forward_netbox.choices import ForwardSyncStatusChoices  # noqa: E402
 from forward_netbox.models import ForwardChange  # noqa: E402
 from forward_netbox.models import ForwardChangeApprovalRule  # noqa: E402
@@ -145,7 +146,17 @@ def main():
     )
     user.is_superuser = True
     user.save()
+    # On an upgraded database a source already has a tenant, and a second owning tenant
+    # is refused until the backfill has run, so the smoke source joins that tenant.
+    existing = ForwardSource.objects.exclude(tenant=None).order_by("pk").first()
     source = ForwardSource.objects.create(
+        tenant=(
+            existing.tenant
+            if existing
+            else Tenant.objects.get_or_create(
+                slug="forward-fixture", defaults={"name": "Forward fixture"}
+            )[0]
+        ),
         name="Artifact route smoke source",
         type="saas",
         url="https://example.invalid",

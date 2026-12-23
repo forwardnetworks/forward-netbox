@@ -3,6 +3,8 @@
  * @description Raw NQE for NetBox IPv6 address rows derived from Forward interface L3 state.
  */
 
+import "netbox_utilities";
+
 subinterface_ipv6(forward_netbox_shard_keys: List<String>) =
   foreach device in network.devices
   where device.snapshotInfo.result == DeviceSnapshotResult.completed
@@ -14,6 +16,7 @@ subinterface_ipv6(forward_netbox_shard_keys: List<String>) =
   let subnet = ipSubnet(address.ip, address.prefixLength)
   where address.prefixLength >= 127 || address.ip != networkAddress(subnet)
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     device: device.name,
     virtual_rank: if isPresent(device.system.physicalName) && device.system.physicalName != device.name then 1 else 0,
     // A subinterface's address attaches to the subinterface itself (the
@@ -39,6 +42,7 @@ bridge_ipv6(forward_netbox_shard_keys: List<String>) =
   let subnet = ipSubnet(address.ip, address.prefixLength)
   where address.prefixLength >= 127 || address.ip != networkAddress(subnet)
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     device: device.name,
     virtual_rank: if isPresent(device.system.physicalName) && device.system.physicalName != device.name then 1 else 0,
     interface: interface.name,
@@ -62,6 +66,7 @@ tunnel_ipv6(forward_netbox_shard_keys: List<String>) =
   let subnet = ipSubnet(address.ip, address.prefixLength)
   where address.prefixLength >= 127 || address.ip != networkAddress(subnet)
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     device: device.name,
     virtual_rank: if isPresent(device.system.physicalName) && device.system.physicalName != device.name then 1 else 0,
     interface: interface.name,
@@ -85,6 +90,7 @@ routed_vlan_ipv6(forward_netbox_shard_keys: List<String>) =
   let subnet = ipSubnet(address.ip, address.prefixLength)
   where address.prefixLength >= 127 || address.ip != networkAddress(subnet)
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     device: device.name,
     virtual_rank: if isPresent(device.system.physicalName) && device.system.physicalName != device.name then 1 else 0,
     interface: interface.name,
@@ -126,6 +132,7 @@ global_rows(forward_netbox_shard_keys: List<String>) =
       && candidate.device == chosen_device
     select candidate.interface)
   select {
+    kubernetes_pod: any(foreach candidate in grouped_rows where chosen_device == candidate.device && candidate.interface == chosen_interface select candidate.kubernetes_pod),
     device: chosen_device,
     interface: chosen_interface,
     vrf: null : String,
@@ -150,6 +157,7 @@ vrf_rows(forward_netbox_shard_keys: List<String>) =
     where candidate.device == chosen_device
     select candidate.interface)
   select {
+    kubernetes_pod: any(foreach candidate in grouped_rows where chosen_device == candidate.device && candidate.interface == chosen_interface select candidate.kubernetes_pod),
     device: chosen_device,
     interface: chosen_interface,
     vrf: key.vrf,

@@ -1,0 +1,24 @@
+{% load i18n %}
+{% if proposal_rows and perms.forward_netbox.change_forwardchange %}
+<div class="card">
+  <h5 class="card-header">{% trans "Proposal" %}</h5>
+  <div class="card-body">
+    <p class="text-muted small">{% trans "CLI commands to try on each device. They are kept in NetBox for this change only and are not written to the change log, the journal or the support bundle." %}</p>
+    {% if proposal_editable %}
+    <form method="post" action="{% url 'plugins:forward_netbox:forwardchange_proposal_save' pk=object.pk %}">
+      {% csrf_token %}
+      {% for name, commands in proposal_rows %}
+        <div class="mb-3">
+          <label class="form-label" for="commands_{{ forloop.counter0 }}"><code>{{ name }}</code></label>
+          <input type="hidden" name="target_{{ forloop.counter0 }}" value="{{ name }}">
+          <textarea class="form-control font-monospace" id="commands_{{ forloop.counter0 }}" name="commands_{{ forloop.counter0 }}" rows="4" autocomplete="off" spellcheck="false">{{ commands }}</textarea>
+        </div>
+      {% endfor %}
+      <button type="submit" class="btn btn-sm btn-primary">{% trans "Save proposal" %}</button>
+    </form>
+    {% else %}
+      <p class="text-muted mb-0">{% trans "The proposal can no longer be edited." %}</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

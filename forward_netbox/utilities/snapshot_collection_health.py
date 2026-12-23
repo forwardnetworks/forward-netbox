@@ -15,8 +15,8 @@ import time
 
 from rq.timeouts import JobTimeoutException
 
-from .forward_api import build_device_tag_scope_where
-from .forward_api import run_nqe_query
+from ..ports.forward_api import build_device_tag_scope_where
+from ..ports.forward_api import run_nqe_query
 
 logger = logging.getLogger("forward_netbox.snapshot_collection_health")
 

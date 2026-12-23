@@ -10,6 +10,8 @@
 // live-confirmed against Forward, this query returns real HSRP/VRRP rows
 // (1892 in the reference probe). Do not rename the variable to "fix" this.
 
+import "netbox_utilities";
+
 subinterface_ipv4(forward_netbox_shard_keys: List<String>, device_tag_include_tags: List<String>, device_tag_include_match: String, device_tag_exclude_tags: List<String>) =
   foreach device in network.devices
   where device.snapshotInfo.result == DeviceSnapshotResult.completed
@@ -27,6 +29,7 @@ subinterface_ipv4(forward_netbox_shard_keys: List<String>, device_tag_include_ta
   where isPresent(subinterface.ipv4?.fhrp?.hsrp?.fhrpGroups)
   foreach group in subinterface.ipv4.fhrp.hsrp.fhrpGroups
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     protocol: "hsrp",
     group_id: group.virtualRouterId,
     name: "hsrp",
@@ -58,6 +61,7 @@ subinterface_ipv6(forward_netbox_shard_keys: List<String>, device_tag_include_ta
   where isPresent(subinterface.ipv6?.fhrp?.hsrp?.fhrpGroups)
   foreach group in subinterface.ipv6.fhrp.hsrp.fhrpGroups
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     protocol: "hsrp",
     group_id: group.virtualRouterId,
     name: "hsrp",
@@ -88,6 +92,7 @@ routed_vlan_ipv4(forward_netbox_shard_keys: List<String>, device_tag_include_tag
   where isPresent(interface.routedVlan?.ipv4?.fhrp?.hsrp?.fhrpGroups)
   foreach group in interface.routedVlan.ipv4.fhrp.hsrp.fhrpGroups
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     protocol: "hsrp",
     group_id: group.virtualRouterId,
     name: "hsrp",
@@ -118,6 +123,7 @@ routed_vlan_ipv6(forward_netbox_shard_keys: List<String>, device_tag_include_tag
   where isPresent(interface.routedVlan?.ipv6?.fhrp?.hsrp?.fhrpGroups)
   foreach group in interface.routedVlan.ipv6.fhrp.hsrp.fhrpGroups
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     protocol: "hsrp",
     group_id: group.virtualRouterId,
     name: "hsrp",
@@ -149,6 +155,7 @@ subinterface_vrrp_ipv4(forward_netbox_shard_keys: List<String>, device_tag_inclu
   where isPresent(subinterface.ipv4?.fhrp?.vrrp?.fhrpGroups)
   foreach group in subinterface.ipv4.fhrp.vrrp.fhrpGroups
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     protocol: "vrrp2",
     group_id: group.virtualRouterId,
     name: "vrrp",
@@ -180,6 +187,7 @@ subinterface_vrrp_ipv6(forward_netbox_shard_keys: List<String>, device_tag_inclu
   where isPresent(subinterface.ipv6?.fhrp?.vrrp?.fhrpGroups)
   foreach group in subinterface.ipv6.fhrp.vrrp.fhrpGroups
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     protocol: "vrrp3",
     group_id: group.virtualRouterId,
     name: "vrrp",
@@ -210,6 +218,7 @@ routed_vlan_vrrp_ipv4(forward_netbox_shard_keys: List<String>, device_tag_includ
   where isPresent(interface.routedVlan?.ipv4?.fhrp?.vrrp?.fhrpGroups)
   foreach group in interface.routedVlan.ipv4.fhrp.vrrp.fhrpGroups
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     protocol: "vrrp2",
     group_id: group.virtualRouterId,
     name: "vrrp",
@@ -240,6 +249,7 @@ routed_vlan_vrrp_ipv6(forward_netbox_shard_keys: List<String>, device_tag_includ
   where isPresent(interface.routedVlan?.ipv6?.fhrp?.vrrp?.fhrpGroups)
   foreach group in interface.routedVlan.ipv6.fhrp.vrrp.fhrpGroups
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     protocol: "vrrp3",
     group_id: group.virtualRouterId,
     name: "vrrp",

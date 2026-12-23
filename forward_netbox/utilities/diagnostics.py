@@ -623,6 +623,23 @@ _SAFE_JOB_ERROR_SHAPE_SOURCES = (
 _SAFE_JOB_ERROR_SHAPES = None
 
 
+def _shape_module(module_name):
+    """The module a shape's enum lives in, imported by name in the source.
+
+    Each source module is named here so the domain imports it like any other module;
+    a name not listed is refused as the import of an unknown module would be.
+    """
+    if module_name == "forward_netbox.choices":
+        from .. import choices
+
+        return choices
+    if module_name == "netbox_branching.choices":
+        from netbox_branching import choices
+
+        return choices
+    raise ImportError(f"no module named {module_name!r} among the shape sources")
+
+
 def _safe_job_error_shapes():
     """Compile the allowlist once, from each sentence's own enum.
 
@@ -637,12 +654,10 @@ def _safe_job_error_shapes():
     global _SAFE_JOB_ERROR_SHAPES
     if _SAFE_JOB_ERROR_SHAPES is not None:
         return _SAFE_JOB_ERROR_SHAPES
-    import importlib
-
     patterns = []
     for template, module_name, enum_name in _SAFE_JOB_ERROR_SHAPE_SOURCES:
         try:
-            enum = getattr(importlib.import_module(module_name), enum_name)
+            enum = getattr(_shape_module(module_name), enum_name)
             # NetBox's `ChoiceSet.values` is a METHOD; Django's `TextChoices`
             # exposes a list under the same name. Reading it without calling
             # it yielded a bound method, which is not iterable as strings - so

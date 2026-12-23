@@ -1,0 +1,24 @@
+/**
+ * @intent Forward VMware virtual machines
+ * @description Host rows under VMware devices for the opt-in VMware sync. Forward
+ * holds only a name (sometimes missing), a MAC and addresses for them; no CPU,
+ * memory, disk, platform or power state. A row without a name is counted and
+ * skipped by the plugin.
+ */
+
+@query
+f(forward_netbox_shard_keys: List<String>) =
+foreach device in network.devices
+where device.platform.vendor == Vendor.VMWARE
+where device.platform.os == OS.ESXI
+where isEmpty(forward_netbox_shard_keys) || device.name in forward_netbox_shard_keys
+foreach host in device.hosts
+select {
+  device: device.name,
+  name: host.name,
+  macAddress: toString(host.macAddress),
+  addresses: (foreach address in host.addresses select toString(address)),
+  // Whether Forward collected this device completely in this snapshot; any
+  // other row makes the VMware result unmeasured, so nothing is removed.
+  collected: device.snapshotInfo.result == DeviceSnapshotResult.completed
+};

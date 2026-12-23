@@ -14,6 +14,16 @@ from ..exceptions import ForwardDependencySkipError
 from ..exceptions import ForwardQueryError
 from ..exceptions import ForwardSearchError
 from ..exceptions import ForwardSyncDataError
+from ..ports.row_store import dependency_parent_coverage_summary
+from ..ports.row_store import prime_dependency_lookup_caches
+from ..ports.row_store import (  # noqa: F401 - re-export
+    record_vlan_row_out_of_range,
+)
+from ..ports.row_store import vlan_id_in_range  # noqa: F401 - re-export
+from ..ports.row_store import (  # noqa: F401 - re-export
+    vlan_id_out_of_range_message,
+)
+from ..ports.tenancy import tenant_scope
 from .diagnostics import assert_export_safe_diagnosis
 from .diagnostics import diagnostic_shape
 from .diagnostics import exception_type
@@ -22,8 +32,11 @@ from .diagnostics import is_preexisting_rule_rejection
 from .diagnostics import structured_failure_diagnosis
 from .export_redaction import OPERATOR_DETAIL_KEY
 from .json_safe import json_safe_value
-from .sync_primitives import dependency_parent_coverage_summary
-from .sync_primitives import prime_dependency_lookup_caches
+from .writer_constants import BGP_PEER_POLICY_UNRESOLVED_REASON
+from .writer_constants import UNOWNED_PRIMARY_IP_HOLDER_REASON
+from .writer_shared_constants import (  # noqa: F401 - re-export
+    VLAN_ID_OUT_OF_RANGE_REASON,
+)
 
 PROGRESS_HEARTBEAT_ROW_INTERVAL = 500
 PROGRESS_HEARTBEAT_SECONDS = 60
@@ -77,10 +90,6 @@ def emit_aggregated_conflict_warning_summaries(runner, model_string):
 SKIP_WARNING_ROLLUP_SAMPLES = 5
 
 # One-line summary per rollup reason ({total},{model},{reason},{examples},{suffix}).
-# A holder this sync cannot prove it created is a systemic condition, not a
-# per-row anomaly: one unadopted device can hold many addresses, and each would
-# otherwise log its own warning.
-UNOWNED_PRIMARY_IP_HOLDER_REASON = "primary-ip-held-by-unowned-device"
 # Routing-policy rows the destination model cannot hold as written; see
 # sync_routing_policy.py for why each is a skip rather than a failure.
 UNREPRESENTABLE_PREFIX_BOUNDS_REASON = "prefix-list-bounds-not-representable"
@@ -98,9 +107,6 @@ STATIC_ROUTE_UNREADABLE_REASON = "static-route-line-unreadable"
 # NetBox already holds several identical static routes (same VRF, prefix, next
 # hop and interface), so the sync cannot tell which one this row belongs to.
 STATIC_ROUTE_DUPLICATE_REASON = "static-route-duplicate-in-netbox"
-# A BGP peer address family names a route map or prefix list that is not
-# imported under any spelling; see `ensure_bgp_peer_address_family`.
-BGP_PEER_POLICY_UNRESOLVED_REASON = "bgp-peer-policy-link-unresolved"
 
 # ACI node rows whose device link could not be made; see sync_aci.py.
 ACI_NODE_DEVICE_AMBIGUOUS_REASON = "aci-node-device-ambiguous"
@@ -837,10 +843,28 @@ def record_issue(
     return issue
 
 
+def _refused_for_tenancy(runner, model_string, rows):
+    """Skip a model with no tenant path while a second tenant owns a source."""
+    rules = tenant_scope.get()
+    scope = rules.scope_of(runner)
+    if scope is None or not rows or not rules.unscoped_when_shared(model_string):
+        return False
+    if not scope.shared():
+        return False
+    runner.logger.log_warning(
+        f"Not syncing {model_string}: its rows have no tenant, and more than one "
+        f"tenant owns a Forward source. {len(rows)} rows skipped.",
+        obj=runner.sync,
+    )
+    return True
+
+
 def apply_model_rows(runner, model_string, rows):
     from .row_collapsing import collapse_rows
 
     rows = list(rows)
+    if _refused_for_tenancy(runner, model_string, rows):
+        return
     total_rows = len(rows)
     # Before the row count is taken for anything else. Some queries report one
     # row per observation while the apply writes one object per identity, and
@@ -1154,7 +1178,7 @@ def persist_refused_delete_identities(runner, ingestion):
 
 
 def _row_identity(runner, model_string, row):
-    from .workload_state import canonical_row_identity
+    from .row_identity import canonical_row_identity
 
     coalesce_fields = getattr(runner, "_model_coalesce_fields", {}).get(model_string)
     try:
@@ -1170,7 +1194,16 @@ def _row_identity(runner, model_string, row):
 
 
 def delete_model_rows(runner, model_string, rows):
+    # A delete looks rows up, primers included; it never takes one.
+    rules = tenant_scope.get()
+    with rules.without_adoption(rules.scope_of(runner)):
+        _delete_model_rows(runner, model_string, rows)
+
+
+def _delete_model_rows(runner, model_string, rows):
     rows = list(rows)
+    if _refused_for_tenancy(runner, model_string, rows):
+        return
     handler_name = f"_delete_{model_string.replace('.', '_')}"
     handler = getattr(runner, handler_name, None)
     if handler is None:

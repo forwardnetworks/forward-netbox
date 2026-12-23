@@ -25,5 +25,17 @@ the harness rule rather than by being invisible to it.
 
 # The runtime every release gate runs on, and the version the compatibility
 # tables claim. Bump here first; the harness names every other site.
-TESTED_NETBOX_VERSION = "4.7.4"
-TESTED_NETBOX_TAG = f"v{TESTED_NETBOX_VERSION}"
+TESTED_NETBOX_VERSION = "4.8.0"
+# "" for a stable runtime. A pre-release is spelled with its suffix at every pin
+# site: the tag is `v{version}-{prerelease}`, never the bare version.
+TESTED_NETBOX_PRERELEASE = "beta1"
+TESTED_NETBOX_TAG = f"v{TESTED_NETBOX_VERSION}" + (
+    f"-{TESTED_NETBOX_PRERELEASE}" if TESTED_NETBOX_PRERELEASE else ""
+)
+# The netbox-branching release the same gates run on; every Branching pin agrees.
+TESTED_BRANCHING_VERSION = "1.3.0b1"
+# The second runtime the plugin loads on, with its own Branching series. The image
+# takes it from development/constraints-netbox-4.7.txt. The release gates run on
+# the runtime above; this one is run by hand.
+TESTED_NETBOX_4_7_VERSION = "4.7.4"
+TESTED_BRANCHING_4_7_VERSION = "1.2.3"

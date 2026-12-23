@@ -18,8 +18,9 @@
 # churning object and shows the differing key. NEVER writes anything.
 import difflib
 
-from .apply_engine_bulk import lookup_key_from_object
-from .apply_engine_bulk import lookup_key_from_values
+from ..choices import FORWARD_VMWARE_TAG_SLUG as VMWARE_TAG_SLUG
+from ..ports.bulk_apply import lookup_key_from_object
+from ..ports.bulk_apply import lookup_key_from_values
 
 # Identity mirrors apply_engine_bulk's simple-model specs. The Forward query for
 # each model emits the lookup fields directly (slug/name/rd/vid/site_slug); we
@@ -136,7 +137,11 @@ def audit_model_identity(model_string, rows, *, sample_limit=15):
     netbox_keys = {lookup_set: set() for lookup_set in lookup_sets}
     netbox_count = 0
     would_delete = []  # (primary_key, label)
-    for obj in model.objects.all().iterator():
+    queryset = model.objects.all()
+    if model_string == "dcim.device":
+        # The VMware sync's ESXi host devices are not the device sync's rows.
+        queryset = queryset.exclude(tags__slug=VMWARE_TAG_SLUG)
+    for obj in queryset.iterator():
         netbox_count += 1
         obj_keys = {
             lookup_set: lookup_key_from_object(
@@ -233,12 +238,28 @@ def _default_fetch_rows(sync, model_string):
     client = sync.source.get_client()
     fetcher = ForwardQueryFetcher(sync, client, SyncLogging())
     context = fetcher.resolve_context()
+    # The complete result: an object is "would delete" only when no current row
+    # names it, and the sync's own fetch holds only what changed since the last
+    # merge (after one, nothing at all).
     workloads = fetcher.fetch_workloads(
         context,
         model_strings=[model_string],
         validate_rows=False,
         include_diagnostics=False,
+        complete_result=True,
     )
+    # A map that did not answer would make every NetBox object read as
+    # "would delete"; the audit stops instead of reporting that.
+    failures = [
+        result.failure_reason or "failed"
+        for result in fetcher.model_results
+        if result.failure_count
+    ]
+    if failures:
+        raise RuntimeError(
+            f"Forward did not return the complete {model_string} result "
+            f"({'; '.join(failures)}), so the audit was not measured."
+        )
     rows = []
     for workload in workloads:
         rows.extend(workload.upsert_rows or [])

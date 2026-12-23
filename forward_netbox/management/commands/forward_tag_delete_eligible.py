@@ -3,23 +3,32 @@ import json
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 
-from forward_netbox.models import ForwardSync
+from forward_netbox.ports.models import ForwardSync
 from forward_netbox.utilities.logging import SyncLogging
+from forward_netbox.utilities.scope_ipam_audit import delete_eligible_remediation
 from forward_netbox.utilities.scope_ipam_audit import GLOBAL_IPAM_AUDIT_MODELS
 from forward_netbox.utilities.scope_ipam_audit import tag_delete_eligible_ipam
+from forward_netbox.utilities.tenancy import find_by_name
 
 
 class Command(BaseCommand):
     help = (
-        "Tag network-global IPAM (prefixes, VLANs, VRFs) that a sync's latest "
-        "Forward fetch no longer reports with `forward-delete-eligible`, for "
-        "operator review. Self-healing: the tag set is reconciled to exactly the "
-        "stale set on every run, so an object that returns to Forward is untagged "
-        "automatically. Never deletes; a model whose Forward fetch returns zero "
-        "rows is skipped so an empty/failed fetch cannot flag everything."
+        "Tag network-global IPAM (prefixes, VLANs, VRFs) that a sync's complete "
+        "Forward result does not report with `forward-delete-eligible`, for "
+        "operator review. The result covers the devices in the sync's scope, so "
+        "an object found only on devices the device-tag filters leave out is "
+        "tagged too. Self-healing: for each measured model the tag set is "
+        "reconciled to exactly the stale set, so an object that returns to "
+        "Forward is untagged automatically. Never deletes; a model that cannot be "
+        "measured is listed under `skipped` and keeps its tags unchanged."
     )
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--tenant",
+            default="",
+            help="Tenant name, when two tenants use the same source or sync name.",
+        )
         parser.add_argument("--sync-id", type=int, default=0)
         parser.add_argument("--sync-name", default="")
         parser.add_argument(
@@ -66,18 +75,7 @@ class Command(BaseCommand):
             models=requested or None,
             sample_limit=int(options["limit"] or 20),
         )
-        payload["remediation"] = (
-            ""
-            if not payload["total_eligible"]
-            else (
-                f"{payload['total_eligible']} NetBox global IPAM object(s) are "
-                f"tagged `{payload['tag_slug']}`. Review them in NetBox (filter "
-                f"e.g. /ipam/prefixes/?tag={payload['tag_slug']}) and delete "
-                "confirmed-stale objects manually; nothing is deleted "
-                "automatically. NetBox PROTECTs objects that still have "
-                "dependents, so a delete of an in-use VRF/VLAN will be refused."
-            )
-        )
+        payload["remediation"] = delete_eligible_remediation(payload)
         self.stdout.write(json.dumps(payload, indent=2, default=str))
 
     def _resolve_sync(self, options):
@@ -86,5 +84,5 @@ class Command(BaseCommand):
         if sync_id:
             return ForwardSync.objects.filter(pk=sync_id).first()
         if sync_name:
-            return ForwardSync.objects.filter(name=sync_name).first()
+            return find_by_name(ForwardSync, sync_name, options.get("tenant"))
         return ForwardSync.objects.order_by("-id").first()

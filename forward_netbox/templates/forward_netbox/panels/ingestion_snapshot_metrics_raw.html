@@ -1,0 +1,5 @@
+{% if object.snapshot_metrics %}
+  <div class="card">
+    {% include 'extras/inc/configcontext_data.html' with title="Snapshot Metrics (Raw)" data=object.snapshot_metrics format="json" copyid="forward-ingestion-snapshot-metrics" %}
+  </div>
+{% endif %}

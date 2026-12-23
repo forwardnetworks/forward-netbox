@@ -3,6 +3,8 @@
  * @description Optional raw NQE for netbox-routing BGP peer rows derived from Forward structured BGP neighbor state.
  */
 
+import "netbox_utilities";
+
 @query
 f(forward_netbox_shard_keys: List<String>) =
 foreach device in network.devices
@@ -30,6 +32,7 @@ where isPresent(local_asn)
 where local_asn >= 1
 where neighbor.peerAS >= 1
 select distinct {
+  kubernetes_pod: isKubernetesPod(device),
   device: device.name,
   vrf: if network_instance.name != "default" then network_instance.name else null : String,
   local_asn: local_asn,

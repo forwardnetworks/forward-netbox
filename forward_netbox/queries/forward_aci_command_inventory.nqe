@@ -3,6 +3,8 @@
  * @description Discovery-only inventory of bounded ACI/APIC command families.
  */
 
+import "netbox_utilities";
+
 @query
 f(forward_netbox_shard_keys: List<String>) =
 foreach device in network.devices
@@ -49,6 +51,7 @@ where isEmpty(forward_netbox_shard_keys)
   || device.name in forward_netbox_shard_keys
   || command_type in forward_netbox_shard_keys
 select distinct {
+  kubernetes_pod: isKubernetesPod(device),
   device: device.name,
   command_type: command_type,
   response_present: isPresent(command.response),

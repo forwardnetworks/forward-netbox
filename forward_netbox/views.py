@@ -1,6 +1,8 @@
+import inspect
 import logging
 import time
 
+from core.choices import JobStatusChoices
 from core.choices import ObjectChangeActionChoices
 from core.exceptions import SyncError
 from core.models import ObjectChange
@@ -15,7 +17,6 @@ from django.contrib import messages
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
 from django.core.exceptions import ValidationError
-from django.db import connection
 from django.db import models
 from django.db import router
 from django.db import transaction
@@ -37,7 +38,10 @@ from netbox.object_actions import AddObject
 from netbox.object_actions import BulkDelete
 from netbox.object_actions import BulkEdit
 from netbox.object_actions import BulkExport
+from netbox.object_actions import BulkImport
 from netbox.object_actions import BulkRename
+from netbox.ui import layout
+from netbox.ui import panels
 from netbox.views import generic
 from netbox.views.generic.base import BaseObjectView
 from netbox_branching.models import ChangeDiff
@@ -47,51 +51,68 @@ from utilities.views import get_viewname
 from utilities.views import register_model_view
 from utilities.views import ViewTab
 
-from .exceptions import ForwardQueryError
-from .filtersets import ForwardDeviceAnalysisFilterSet
-from .filtersets import ForwardDriftPolicyFilterSet
-from .filtersets import ForwardIngestionChangeFilterSet
-from .filtersets import ForwardIngestionFilterSet
-from .filtersets import ForwardIngestionIssueFilterSet
-from .filtersets import ForwardIngestionObjectChangeFilterSet
-from .filtersets import ForwardNQEMapFilterSet
-from .filtersets import ForwardSourceFilterSet
-from .filtersets import ForwardSyncFilterSet
-from .filtersets import ForwardValidationRunFilterSet
 from .forms import ForwardChangeApprovalRuleForm
 from .forms import ForwardChangeCriterionForm
+from .forms import ForwardChangeFilterForm
 from .forms import ForwardChangeForm
+from .forms import ForwardChangePolicyFilterForm
 from .forms import ForwardChangePolicyForm
+from .forms import ForwardChangePolicyImportForm
 from .forms import ForwardChangePolicyRuleForm
+from .forms import ForwardChangeValidationPolicyFilterForm
 from .forms import ForwardChangeValidationPolicyForm
+from .forms import ForwardChangeValidationPolicyImportForm
 from .forms import ForwardChangeValidationRuleForm
+from .forms import ForwardChangeValidationRunFilterForm
+from .forms import ForwardDeviceAnalysisFilterForm
 from .forms import ForwardDriftPolicyBulkEditForm
+from .forms import ForwardDriftPolicyFilterForm
 from .forms import ForwardDriftPolicyForm
+from .forms import ForwardDriftPolicyImportForm
+from .forms import ForwardIngestionFilterForm
 from .forms import ForwardIngestionIssueFilterForm
 from .forms import ForwardIngestionMergeForm
 from .forms import ForwardNQEMapBulkEditForm
+from .forms import ForwardNQEMapFilterForm
 from .forms import ForwardNQEMapForm
 from .forms import ForwardSourceBulkEditForm
+from .forms import ForwardSourceFilterForm
 from .forms import ForwardSourceForm
 from .forms import ForwardSyncBulkEditForm
+from .forms import ForwardSyncFilterForm
 from .forms import ForwardSyncForm
+from .forms import ForwardValidationRunFilterForm
 from .forms import ForwardValidationRunForceAllowForm
-from .models import ForwardChange
-from .models import ForwardChangeApprovalRule
-from .models import ForwardChangeCriterion
-from .models import ForwardChangePolicy
-from .models import ForwardChangePolicyRule
-from .models import ForwardChangeValidationPolicy
-from .models import ForwardChangeValidationRule
-from .models import ForwardChangeValidationRun
-from .models import ForwardDeviceAnalysis
-from .models import ForwardDriftPolicy
-from .models import ForwardIngestion
-from .models import ForwardIngestionIssue
-from .models import ForwardNQEMap
-from .models import ForwardSource
-from .models import ForwardSync
-from .models import ForwardValidationRun
+from .ports.branch_merge import describe_protecting_references
+from .ports.diagnostics import diff_fallback_summary
+from .ports.diagnostics import model_failure_summary
+from .ports.diagnostics import safe_job_error_summary
+from .ports.diagnostics import sanitize_job_diagnostics
+from .ports.models import ForwardChange
+from .ports.models import ForwardChangeApprovalRule
+from .ports.models import ForwardChangeCriterion
+from .ports.models import ForwardChangePolicy
+from .ports.models import ForwardChangePolicyRule
+from .ports.models import ForwardChangeValidationPolicy
+from .ports.models import ForwardChangeValidationRule
+from .ports.models import ForwardChangeValidationRun
+from .ports.models import ForwardDeviceAnalysis
+from .ports.models import ForwardDriftPolicy
+from .ports.models import ForwardIngestion
+from .ports.models import ForwardIngestionIssue
+from .ports.models import ForwardNQEMap
+from .ports.models import ForwardSource
+from .ports.models import ForwardSync
+from .ports.models import ForwardValidationRun
+from .ports.web_values import device_pk_lists
+from .ports.web_values import drift_table
+from .ports.web_values import export_safe_payload
+from .ports.web_values import kubernetes_card_messages
+from .ports.web_values import kubernetes_figures
+from .ports.web_values import scope_figures
+from .ports.web_values import ui_card_index
+from .ports.web_values import ui_label_index
+from .ports.web_values import vmware_figures
 from .tables import ForwardChangePolicyTable
 from .tables import ForwardChangeTable
 from .tables import ForwardChangeValidationPolicyTable
@@ -106,28 +127,26 @@ from .tables import ForwardNQEMapTable
 from .tables import ForwardSourceTable
 from .tables import ForwardSyncTable
 from .tables import ForwardValidationRunTable
-from .utilities.bulk_merge import describe_protecting_references
 from .utilities.bundle_diagnostics import bundle_diagnostics
-from .utilities.bundle_label_index import ui_card_index
-from .utilities.bundle_label_index import ui_label_index
-from .utilities.bundle_ui_figures import device_pk_lists
-from .utilities.bundle_ui_figures import drift_table
-from .utilities.bundle_ui_figures import scope_figures
 from .utilities.change_explainability import change_explainability_summary
 from .utilities.config_backup import config_backup_data_source
-from .utilities.diagnostics import diff_fallback_summary
-from .utilities.diagnostics import model_failure_summary
-from .utilities.diagnostics import safe_job_error_summary
-from .utilities.diagnostics import sanitize_job_diagnostics
 from .utilities.direct_changes import object_changes_for_ingestion
-from .utilities.execution_telemetry import build_plan_preview
-from .utilities.export_redaction import export_safe_payload
 from .utilities.health import _job_data_count_trend
 from .utilities.health import config_backup_delivery_bundle_payload
 from .utilities.health import live_data_file_health_check
 from .utilities.health import live_source_health_check
 from .utilities.health import sync_health_summary
 from .utilities.json_safe import json_safe_value
+from .utilities.operator_payloads import blocker_labels
+from .utilities.operator_payloads import ingestion_issue_summary
+from .utilities.operator_payloads import latest_scope_reconciliation_job
+from .utilities.operator_payloads import platform_restore_payload
+from .utilities.operator_payloads import scope_cleanup_items
+from .utilities.operator_payloads import scope_reconciliation_payload
+from .utilities.operator_payloads import stored_device_ids
+from .utilities.operator_payloads import unclaimed_name_twins
+from .utilities.operator_payloads import UNCLAIMED_TWINS
+from .utilities.operator_payloads import unmanaged_delete_payload
 from .utilities.query_binding import apply_explicit_nqe_map_bindings
 from .utilities.query_binding import build_nqe_map_bindings
 from .utilities.query_binding import live_query_binding_drifts
@@ -137,11 +156,10 @@ from .utilities.query_binding import publish_builtin_nqe_map_queries
 from .utilities.query_binding import resolve_nqe_map_query_ids
 from .utilities.query_binding import restore_builtin_raw_query_bindings
 from .utilities.support_bundle_archive import support_bundle_zip_response
+from .utilities.sync_vmware import shown_vmware_parameters
+from .utilities.tenant_scope import user_visible
 
 logger = logging.getLogger(__name__)
-
-
-_PREVIEW_PLAN_ITEM_LIMIT = 25
 
 
 def annotate_statistics(queryset):
@@ -367,68 +385,6 @@ def _ingestion_log_export_payload(ingestion, *, active_stage):
 _SUPPORT_BUNDLE_ISSUE_LIMIT = 200
 
 
-def _ingestion_issue_summary(queryset, limit=5000):
-    """Issue counts by model, exception and matched rule, over all rows."""
-    from collections import Counter
-
-    by_model_exception = Counter()
-    by_rule = Counter()
-    by_reason = Counter()
-    rows = queryset.values_list("model", "exception", "raw_data", "coalesce_fields")[
-        :limit
-    ]
-    seen = 0
-    suppressed_total = 0
-    for model, exception, raw_data, coalesce_fields in rows:
-        seen += 1
-        reason = (coalesce_fields or {}).get("skip_reason")
-        if reason:
-            by_reason[(model or "-", str(reason))] += 1
-        # Rows past the per-model detail cap have no issue of their own; the
-        # rollup issue carries how many of each reason were suppressed.
-        for suppressed, count in (
-            (coalesce_fields or {}).get("beyond_cap_reasons") or {}
-        ).items():
-            by_reason[(model or "-", str(suppressed))] += int(count)
-            suppressed_total += int(count)
-        by_model_exception[(model or "-", exception or "-")] += 1
-        rules = (raw_data or {}).get("validation_rules") if raw_data else None
-        for rule in rules or ():
-            by_rule[(model or "-", str(rule))] += 1
-    from .utilities.skip_reason_catalogue import is_informational
-
-    informational = sum(
-        count
-        for (_model, reason), count in by_reason.items()
-        if is_informational(reason)
-    )
-    return {
-        "counted": seen,
-        # Expected behaviour (for example dotted names that are real top-level
-        # interfaces) is counted apart, so "83 issues" does not hide that only 2
-        # need anyone.
-        "informational": informational,
-        # Rows past the per-model cap have no issue row of their own, only a
-        # rollup carrying their count; they are in `informational`, so they must
-        # be in the total too or this reads 0 on a run that has both.
-        "needs_attention": max(seen + suppressed_total - informational, 0),
-        "by_model_and_exception": [
-            {"model": model, "exception": exception, "count": count}
-            for (model, exception), count in by_model_exception.most_common(40)
-        ],
-        "by_validation_rule": [
-            {"model": model, "rule": rule, "count": count}
-            for (model, rule), count in by_rule.most_common(40)
-        ],
-        # WHY rows were skipped, which the exception class and the dependency
-        # model cannot say: every subinterface skip waited on `dcim.interface`.
-        "by_skip_reason": [
-            {"model": model, "reason": reason, "count": count}
-            for (model, reason), count in by_reason.most_common(40)
-        ],
-    }
-
-
 def _ingestion_issue_bundle_payload(ingestion):
     """The issue rows behind a failed ingestion, for the support bundle.
 
@@ -442,7 +398,7 @@ def _ingestion_issue_bundle_payload(ingestion):
     matched rule slugs rather than row values, so including it does not widen
     what the bundle discloses beyond what the issue list already shows.
     """
-    from .models import ForwardIngestionIssue
+    from .ports.models import ForwardIngestionIssue
     from .utilities.ingestion_issues import blocking_issue_q
     from .utilities.ingestion_issues import is_blocking_issue
     from .utilities.ingestion_issues import issue_blocking_disposition
@@ -494,7 +450,7 @@ def _ingestion_issue_bundle_payload(ingestion):
         "truncated": total > len(rows),
         # Counts over EVERY issue, not just the rows returned above: a bundle
         # of 147 issues was read by hand to find that 130 were one rule.
-        "summary": _ingestion_issue_summary(queryset),
+        "summary": ingestion_issue_summary(queryset),
         "issues": rows,
     }
 
@@ -545,8 +501,8 @@ def _scope_reconciliation_bundle_payload(sync):
     causes, quarantine thresholds and prune-candidate count the panel shows.
     Never computes - it reads the last completed job, exactly like the panel.
     """
-    job = _latest_scope_reconciliation_job(sync)
-    payload, generated_at, report_error = _scope_reconciliation_payload(job)
+    job = latest_scope_reconciliation_job(sync)
+    payload, generated_at, report_error = scope_reconciliation_payload(job)
     from django.utils import timezone
 
     # The stored report is whatever the last Refresh produced, which can be days
@@ -588,12 +544,12 @@ def _scope_reconciliation_bundle_payload(sync):
         # The "Platforms a Sync Run Blanked" card: the preview's counts, the hold
         # split, when it was computed, and the last restore.
         "platform_restore": _guarded_bundle_section(
-            lambda: json_safe_value(_platform_restore_payload(sync))
+            lambda: json_safe_value(platform_restore_payload(sync))
         ),
         # The "Unmanaged Delete: Last Result" card: what the last verified delete
         # removed and held, per held device by pk and holding model.
         "unmanaged_delete": _guarded_bundle_section(
-            lambda: json_safe_value(_unmanaged_delete_payload(sync))
+            lambda: json_safe_value(unmanaged_delete_payload(sync))
         ),
     }
 
@@ -605,7 +561,7 @@ def _unclaimed_name_twins_bundle(sync, payload):
         or []
         if isinstance(device_id, int)
     ]
-    twins = sorted(_unclaimed_name_twins(sync, unclaimed))
+    twins = sorted(unclaimed_name_twins(sync, unclaimed))
     return {
         "count": len(twins),
         "truncated": len(twins) > _BUNDLE_DEVICE_KEY_LIMIT,
@@ -637,7 +593,14 @@ def _module_readiness_bundle_payload(sync):
 # read from a device. A fetch error can name the operator's own query map, which the
 # bundle already carries under health. Every other text value stays out, because a
 # summary row could one day carry a name. Matched on the English label.
-_AUDIT_TEXT_FIGURES = {"Snapshot", "Snapshot selector", "Models audited", "Reason"}
+_AUDIT_TEXT_FIGURES = {
+    "Snapshot",
+    "Snapshot selector",
+    "Models audited",
+    "Reason",
+    "Stale objects",
+    "Not measured",
+}
 
 
 def _audit_reports_bundle_payload(sync):
@@ -691,7 +654,7 @@ def _audit_reports_bundle_payload(sync):
 def _ingestion_pages_bundle_payload(sync):
     """The ingestion page's figures for the newest ingestions, not just the latest:
     a customer may quote an older ingestion's page."""
-    from .models import ForwardIngestion
+    from .ports.models import ForwardIngestion
 
     pages = []
     for ingestion in ForwardIngestion.objects.filter(sync=sync).order_by("-pk")[:10]:
@@ -736,18 +699,18 @@ def _change_control_bundle_payload():
     """
     from django.db.models import Count
 
-    from .models import ForwardChange
-    from .models import ForwardChangeApprovalRule
-    from .models import ForwardChangeComment
-    from .models import ForwardChangeCriterion
-    from .models import ForwardChangeDevice
-    from .models import ForwardChangeEvidence
-    from .models import ForwardChangePolicy
-    from .models import ForwardChangeReview
-    from .models import ForwardChangeValidationPolicy
-    from .models import ForwardChangeValidationResult
-    from .models import ForwardChangeValidationRule
-    from .models import ForwardChangeValidationRun
+    from .ports.models import ForwardChange
+    from .ports.models import ForwardChangeApprovalRule
+    from .ports.models import ForwardChangeComment
+    from .ports.models import ForwardChangeCriterion
+    from .ports.models import ForwardChangeDevice
+    from .ports.models import ForwardChangeEvidence
+    from .ports.models import ForwardChangePolicy
+    from .ports.models import ForwardChangeReview
+    from .ports.models import ForwardChangeValidationPolicy
+    from .ports.models import ForwardChangeValidationResult
+    from .ports.models import ForwardChangeValidationRule
+    from .ports.models import ForwardChangeValidationRun
 
     def tally(queryset, field):
         return {
@@ -755,7 +718,7 @@ def _change_control_bundle_payload():
             for row in queryset.values(field).annotate(n=Count("pk"))
         }
 
-    changes = ForwardChange.objects.all()
+    changes = user_visible(ForwardChange.objects.all()).all()
     return {
         "changes": {
             "total": changes.count(),
@@ -769,25 +732,32 @@ def _change_control_bundle_payload():
             "with_after_snapshot": changes.exclude(after_snapshot_id="").count(),
         },
         "scope": {
-            "device_rows": ForwardChangeDevice.objects.count(),
-            "device_rows_without_forward_name": ForwardChangeDevice.objects.filter(
-                forward_device_key=""
-            ).count(),
+            "device_rows": user_visible(ForwardChangeDevice.objects.all()).count(),
+            "device_rows_without_forward_name": user_visible(
+                ForwardChangeDevice.objects.all()
+            )
+            .filter(forward_device_key="")
+            .count(),
         },
         "criteria": {
-            "total": ForwardChangeCriterion.objects.count(),
-            "bound": ForwardChangeCriterion.objects.exclude(query_id="")
+            "total": user_visible(ForwardChangeCriterion.objects.all()).count(),
+            "bound": user_visible(ForwardChangeCriterion.objects.all())
+            .exclude(query_id="")
             .exclude(commit_id="")
             .count(),
-            "evidence_by_phase": tally(ForwardChangeEvidence.objects.all(), "phase"),
-            "evidence_passed": ForwardChangeEvidence.objects.filter(
-                passed=True
-            ).count(),
+            "evidence_by_phase": tally(
+                user_visible(ForwardChangeEvidence.objects.all()).all(), "phase"
+            ),
+            "evidence_passed": user_visible(ForwardChangeEvidence.objects.all())
+            .filter(passed=True)
+            .count(),
         },
         "reviews": {
-            "total": ForwardChangeReview.objects.count(),
-            "by_phase": tally(ForwardChangeReview.objects.all(), "phase"),
-            "comments": ForwardChangeComment.objects.count(),
+            "total": user_visible(ForwardChangeReview.objects.all()).count(),
+            "by_phase": tally(
+                user_visible(ForwardChangeReview.objects.all()).all(), "phase"
+            ),
+            "comments": user_visible(ForwardChangeComment.objects.all()).count(),
         },
         "approval_policies": {
             "policies": ForwardChangePolicy.objects.count(),
@@ -801,23 +771,27 @@ def _change_control_bundle_payload():
             "rules_by_engine": tally(
                 ForwardChangeValidationRule.objects.all(), "engine"
             ),
-            "runs_by_status": tally(ForwardChangeValidationRun.objects.all(), "status"),
+            "runs_by_status": tally(
+                user_visible(ForwardChangeValidationRun.objects.all()).all(), "status"
+            ),
             "runs_by_trigger": tally(
-                ForwardChangeValidationRun.objects.all(), "trigger"
+                user_visible(ForwardChangeValidationRun.objects.all()).all(), "trigger"
             ),
             "failed_run_pks": list(
-                ForwardChangeValidationRun.objects.filter(status="failed")
+                user_visible(ForwardChangeValidationRun.objects.all())
+                .filter(status="failed")
                 .order_by("-pk")
                 .values_list("pk", flat=True)[:20]
             ),
             "results_by_status": tally(
-                ForwardChangeValidationResult.objects.all(), "status"
+                user_visible(ForwardChangeValidationResult.objects.all()).all(),
+                "status",
             ),
             "results_by_engine_and_status": [
                 {"engine": r["engine"], "status": r["status"], "n": r["n"]}
-                for r in ForwardChangeValidationResult.objects.values(
-                    "engine", "status"
-                ).annotate(n=Count("pk"))
+                for r in user_visible(ForwardChangeValidationResult.objects.all())
+                .values("engine", "status")
+                .annotate(n=Count("pk"))
             ],
         },
     }
@@ -837,7 +811,7 @@ def _change_log_writers_bundle_payload():
     from django.db.models import Max
     from django.db.models import Min
 
-    from .models import ForwardSync
+    from .ports.models import ForwardSync
 
     sync_logins = set(
         ForwardSync.objects.exclude(user__isnull=True).values_list("user_id", flat=True)
@@ -855,7 +829,8 @@ def _change_log_writers_bundle_payload():
         if ct is None:
             continue
         rows = (
-            ObjectChange.objects.filter(changed_object_type=ct)
+            user_visible(ObjectChange.objects.all())
+            .filter(changed_object_type=ct)
             .values("user_id")
             .annotate(changes=Count("pk"), first=Min("time"), last=Max("time"))
             .order_by("-changes")[:8]
@@ -896,12 +871,12 @@ def _interface_state_bundle_payload():
     from django.db.models import Count
     from ipam.models import IPAddress
 
-    from .models import ForwardDeviceAbsence
-    from .models import ForwardDeviceIdentity
+    from .ports.models import ForwardDeviceAbsence
+    from .ports.models import ForwardDeviceIdentity
 
     from django.db.models import Q
 
-    dotted = Interface.objects.filter(name__contains=".").order_by()
+    dotted = user_visible(Interface.objects.all()).filter(name__contains=".").order_by()
     virtual_dotted = dotted.filter(type="virtual")
     parentless = virtual_dotted.filter(parent__isnull=True)
     non_virtual = dotted.exclude(type="virtual")
@@ -920,7 +895,8 @@ def _interface_state_bundle_payload():
 
     ct = ContentType.objects.get_for_model(Interface)
     crowded_rows = list(
-        IPAddress.objects.filter(assigned_object_type=ct)
+        user_visible(IPAddress.objects.all())
+        .filter(assigned_object_type=ct)
         .values("assigned_object_id")
         .annotate(addresses=Count("pk"), vrfs=Count("vrf", distinct=True))
         .filter(addresses__gte=5, vrfs__gte=3)
@@ -928,20 +904,20 @@ def _interface_state_bundle_payload():
     )
     interfaces = {
         pk: device_id
-        for pk, device_id in Interface.objects.filter(
-            pk__in=[row["assigned_object_id"] for row in crowded_rows]
-        ).values_list("pk", "device_id")
+        for pk, device_id in user_visible(Interface.objects.all())
+        .filter(pk__in=[row["assigned_object_id"] for row in crowded_rows])
+        .values_list("pk", "device_id")
     }
     device_ids = set(interfaces.values())
     owned = set(
-        ForwardDeviceIdentity.objects.filter(device_id__in=device_ids).values_list(
-            "device_id", flat=True
-        )
+        user_visible(ForwardDeviceIdentity.objects.all())
+        .filter(device_id__in=device_ids)
+        .values_list("device_id", flat=True)
     )
     absent = set(
-        ForwardDeviceAbsence.objects.filter(device_id__in=device_ids).values_list(
-            "device_id", flat=True
-        )
+        user_visible(ForwardDeviceAbsence.objects.all())
+        .filter(device_id__in=device_ids)
+        .values_list("device_id", flat=True)
     )
     from forward_netbox.utilities.bgp_neighbour_ips import unassigned_ip_addresses
 
@@ -973,8 +949,11 @@ def _interface_state_bundle_payload():
             for row in crowded_rows
         ],
         "lag_membership": {
-            "members": Interface.objects.filter(lag__isnull=False).count(),
-            "parents_not_typed_lag": Interface.objects.filter(lag__isnull=False)
+            "members": user_visible(Interface.objects.all())
+            .filter(lag__isnull=False)
+            .count(),
+            "parents_not_typed_lag": user_visible(Interface.objects.all())
+            .filter(lag__isnull=False)
             .exclude(lag__type="lag")
             .values("lag")
             .distinct()
@@ -1025,17 +1004,19 @@ def _primary_ip_bundle_payload(sync):
 
     from dcim.models import Device
 
-    from .models import ForwardDeviceIdentity
+    from .ports.models import ForwardDeviceIdentity
     from .utilities.primary_ip import primary_ip_from_management_ip_enabled
     from .utilities.primary_ip import primary_ip_from_mgmt_tag_enabled
     from .utilities.primary_ip_reasons import classify_primary_ip_devices
     from .utilities.primary_ip_reasons import reason_rows
 
     enabled = primary_ip_from_mgmt_tag_enabled(sync)
-    device_ids = ForwardDeviceIdentity.objects.filter(sync=sync).values_list(
-        "device_id", flat=True
+    device_ids = (
+        user_visible(ForwardDeviceIdentity.objects.all())
+        .filter(sync=sync)
+        .values_list("device_id", flat=True)
     )
-    devices = Device.objects.filter(pk__in=device_ids)
+    devices = user_visible(Device.objects.all()).filter(pk__in=device_ids)
     total = devices.count()
     missing = devices.filter(primary_ip4__isnull=True, primary_ip6__isnull=True)
     by_role = Counter(missing.values_list("role__name", flat=True))
@@ -1045,10 +1026,12 @@ def _primary_ip_bundle_payload(sync):
     from django.db.models import Q
 
     missing_ids = list(missing.values_list("pk", flat=True))
-    with_interface_ip = Device.objects.filter(
-        pk__in=missing_ids, interfaces__ip_addresses__isnull=False
-    ).distinct()
-    all_missing = Device.objects.filter(
+    with_interface_ip = (
+        user_visible(Device.objects.all())
+        .filter(pk__in=missing_ids, interfaces__ip_addresses__isnull=False)
+        .distinct()
+    )
+    all_missing = user_visible(Device.objects.all()).filter(
         primary_ip4__isnull=True, primary_ip6__isnull=True
     )
     from .utilities.primary_ip import primary_ip_log_facts
@@ -1093,7 +1076,8 @@ def _primary_ip_bundle_payload(sync):
         ),
         # Devices with no address anywhere that DO have a management-looking
         # interface: the ones the management-IP step could be expected to reach.
-        "no_ip_at_all_with_a_management_interface": Device.objects.filter(
+        "no_ip_at_all_with_a_management_interface": user_visible(Device.objects.all())
+        .filter(
             pk__in=set(missing_ids)
             - set(with_interface_ip.values_list("pk", flat=True)),
             interfaces__name__iregex=r"(mgmt|management|^ma|^gi0$|^eth0$)",
@@ -1215,12 +1199,15 @@ def _primary_ip_management_interfaces(sync):
     from .utilities.management_interfaces import MANAGEMENT_INTERFACE_TAG_SLUG
     from .utilities.management_interfaces import management_interfaces_enabled
 
-    tagged = Interface.objects.filter(tags__slug=MANAGEMENT_INTERFACE_TAG_SLUG)
+    tagged = user_visible(Interface.objects.all()).filter(
+        tags__slug=MANAGEMENT_INTERFACE_TAG_SLUG
+    )
     return {
         "enabled": management_interfaces_enabled(sync),
         "interfaces": tagged.count(),
         "devices_with_one": tagged.values("device_id").distinct().count(),
-        "devices_whose_primary_is_on_one": Device.objects.filter(
+        "devices_whose_primary_is_on_one": user_visible(Device.objects.all())
+        .filter(
             Q(primary_ip4__interface__tags__slug=MANAGEMENT_INTERFACE_TAG_SLUG)
             | Q(primary_ip6__interface__tags__slug=MANAGEMENT_INTERFACE_TAG_SLUG)
         )
@@ -1237,17 +1224,19 @@ def _primary_ip_context_copies(sync):
 
     return {
         "enabled": context_copies_enabled(sync),
-        "copies": IPAddress.objects.filter(tags__slug=CONTEXT_COPY_TAG_SLUG).count(),
+        "copies": user_visible(IPAddress.objects.all())
+        .filter(tags__slug=CONTEXT_COPY_TAG_SLUG)
+        .count(),
         "devices_holding_a_copy_as_primary": len(
             set(
-                Device.objects.filter(
-                    primary_ip4__tags__slug=CONTEXT_COPY_TAG_SLUG
-                ).values_list("pk", flat=True)
+                user_visible(Device.objects.all())
+                .filter(primary_ip4__tags__slug=CONTEXT_COPY_TAG_SLUG)
+                .values_list("pk", flat=True)
             )
             | set(
-                Device.objects.filter(
-                    primary_ip6__tags__slug=CONTEXT_COPY_TAG_SLUG
-                ).values_list("pk", flat=True)
+                user_visible(Device.objects.all())
+                .filter(primary_ip6__tags__slug=CONTEXT_COPY_TAG_SLUG)
+                .values_list("pk", flat=True)
             )
         ),
     }
@@ -1263,7 +1252,7 @@ def _primary_ip_outside_this_sync(sync, all_missing, this_sync_missing):
     """
     from collections import Counter
 
-    from .models import ForwardDeviceIdentity
+    from .ports.models import ForwardDeviceIdentity
     from .utilities.scope_reconciliation import UNCOVERED_TAG_SLUG
 
     outside = all_missing.exclude(pk__in=this_sync_missing.values("pk"))
@@ -1272,7 +1261,8 @@ def _primary_ip_outside_this_sync(sync, all_missing, this_sync_missing):
     # sync that manages it.
     other_syncs = {}
     for device_id, sync_id in (
-        ForwardDeviceIdentity.objects.filter(device_id__in=outside_ids)
+        user_visible(ForwardDeviceIdentity.objects.all())
+        .filter(device_id__in=outside_ids)
         .exclude(sync=sync)
         .values_list("device_id", "sync_id")
     ):
@@ -1368,9 +1358,11 @@ def _interface_ip4_prefix_lengths(devices, limit=12):
 
     by_length = Counter()
     host_by_role = Counter()
-    rows = IPAddress.objects.filter(
-        interface__device__in=devices, address__family=4
-    ).values_list("address", "interface__device__role__name")
+    rows = (
+        user_visible(IPAddress.objects.all())
+        .filter(interface__device__in=devices, address__family=4)
+        .values_list("address", "interface__device__role__name")
+    )
     for address, role in rows.iterator():
         length = getattr(address, "prefixlen", None)
         if length is None:
@@ -1479,6 +1471,15 @@ def _operator_action_jobs_bundle_payload(sync):
             data = exported["data"]
             if "payload" in data:
                 data["payload"] = _counts_only(data["payload"])
+        if exported and kind == "tag_delete_eligible_ipam":
+            data = exported["data"]
+            # A run with no advice is from a release that compared partial rows.
+            if (
+                isinstance(data, dict)
+                and "total_eligible" in data
+                and "remediation" not in data
+            ):
+                data["version_note"] = "Earlier version: run the tag action again"
         actions[kind] = exported
     return actions
 
@@ -1494,18 +1495,24 @@ def _ownership_records_bundle_payload(sync):
     from django.db.models import Count
     from django.db.models import Max
 
-    from .models import ForwardDeviceAbsence
-    from .models import ForwardDeviceIdentity
-    from .models import ForwardDeviceTagClaim
-    from .models import ForwardPreservedDeviceTagAssignment
-    from .models import ForwardVirtualParentClaim
+    from .ports.models import ForwardDeviceAbsence
+    from .ports.models import ForwardDeviceIdentity
+    from .ports.models import ForwardDeviceTagClaim
+    from .ports.models import ForwardPreservedDeviceTagAssignment
+    from .ports.models import ForwardVirtualParentClaim
 
-    absence = ForwardDeviceAbsence.objects.filter(sync=sync).aggregate(
-        rows=Count("pk"),
-        longest_streak=Max("consecutive_absent_runs"),
+    absence = (
+        user_visible(ForwardDeviceAbsence.objects.all())
+        .filter(sync=sync)
+        .aggregate(
+            rows=Count("pk"),
+            longest_streak=Max("consecutive_absent_runs"),
+        )
     )
     return {
-        "device_identities": ForwardDeviceIdentity.objects.filter(sync=sync).count(),
+        "device_identities": user_visible(ForwardDeviceIdentity.objects.all())
+        .filter(sync=sync)
+        .count(),
         "device_tag_claims_by_type": {
             row["claim_type"]: row["rows"]
             for row in ForwardDeviceTagClaim.objects.filter(sync=sync)
@@ -1516,10 +1523,16 @@ def _ownership_records_bundle_payload(sync):
         "virtual_parent_claims": ForwardVirtualParentClaim.objects.filter(
             sync=sync
         ).count(),
-        # Not sync-scoped: the model records a tag an operator set themselves,
-        # so it has no sync column. Exported as an estate-wide count.
+        # The model records a tag an operator set themselves and has no sync
+        # column: counted over this sync's own devices.
         "preserved_operator_tag_assignments": (
-            ForwardPreservedDeviceTagAssignment.objects.count()
+            user_visible(ForwardPreservedDeviceTagAssignment.objects.all())
+            .filter(
+                device_id__in=ForwardDeviceIdentity.objects.filter(sync=sync).values(
+                    "device_id"
+                )
+            )
+            .count()
         ),
         "device_absences": absence["rows"] or 0,
         "longest_absence_streak": absence["longest_streak"] or 0,
@@ -1555,8 +1568,8 @@ def _delete_blocker_survey_bundle_payload(sync):
 
     from .utilities.workload_state import describe_delete_blockers
 
-    report, _generated_at, _error = _scope_reconciliation_payload(
-        _latest_scope_reconciliation_job(sync)
+    report, _generated_at, _error = scope_reconciliation_payload(
+        latest_scope_reconciliation_job(sync)
     )
     unmanaged = report.get("unmanaged") or {}
     # Each group is sampled on its own. One shared cap let the first two groups
@@ -1598,7 +1611,9 @@ def _delete_blocker_survey_bundle_payload(sync):
             "blockers": {},
         }
         candidates = list(
-            Device.objects.filter(pk__in=pks[:_SUPPORT_BUNDLE_BLOCKER_SAMPLE])
+            user_visible(Device.objects.all()).filter(
+                pk__in=pks[:_SUPPORT_BUNDLE_BLOCKER_SAMPLE]
+            )
         )
         for device in candidates:
             if time.monotonic() > deadline:
@@ -1655,14 +1670,23 @@ def _environment_bundle_payload():
 
     from django.conf import settings
 
-    from . import _resolved_branching_version
-    from . import NetboxForwardConfig
-    from .utilities.plugin_integrations.registry import OPTIONAL_PLUGIN_INTEGRATIONS
-    from .utilities.validated_runtime import OPTIONAL_PLUGIN_APP_DISTRIBUTIONS
-    from .utilities.validated_runtime import REQUIRED_PLUGIN_APPS
-    from .utilities.validated_runtime import unexpected_plugin_apps
-    from .utilities.validated_runtime import VALIDATED_OPTIONAL_DISTRIBUTIONS
-    from .utilities.validated_runtime import VALIDATED_PLUGIN_APPS
+    from .ports.plugin_integrations import iter_integrations
+    from .ports.web_values import OPTIONAL_PLUGIN_APP_DISTRIBUTIONS
+    from .ports.web_values import REQUIRED_PLUGIN_APPS
+    from .ports.web_values import unexpected_plugin_apps
+    from .ports.validated_runtime import VALIDATED_OPTIONAL_DISTRIBUTIONS
+    from .ports.validated_runtime import VALIDATED_PLUGIN_APPS
+
+    def _branching_version():
+        # The same read as `forward_netbox._resolved_branching_version`; the views do not
+        # import the plugin package, which imports them through its start-up wiring.
+        from importlib.metadata import PackageNotFoundError
+        from importlib.metadata import version
+
+        try:
+            return version("netboxlabs-netbox-branching")
+        except PackageNotFoundError:
+            return None
 
     def _installed_version(package_name, app_label):
         from importlib.metadata import PackageNotFoundError
@@ -1683,16 +1707,16 @@ def _environment_bundle_payload():
     # as "unexpected" and every installed plugin as "missing".
     plugin_apps = frozenset(getattr(settings, "PLUGINS", ()) or ())
     return {
-        "plugin_version": NetboxForwardConfig.version,
+        "plugin_version": apps.get_app_config("forward_netbox").version,
         "netbox_version": str(getattr(settings, "VERSION", "") or ""),
-        "branching_version": _resolved_branching_version(),
+        "branching_version": _branching_version(),
         "python_version": platform.python_version(),
         "optional_plugins": {
             integration.app_label: _installed_version(
                 integration.package_name,
                 integration.app_label,
             )
-            for integration in OPTIONAL_PLUGIN_INTEGRATIONS
+            for integration in iter_integrations()
         },
         # Every version the fast paths were validated with, per app - the
         # set their gates actually check, not the integration's single pin.
@@ -1976,6 +2000,20 @@ def _sync_support_bundle_payload(sync):
                     (latest_ingestion.snapshot_info or {}).get("fast_baseline_load")
                     or {}
                 ),
+                # The ingestion page's "VMware" card, label for label.
+                "vmware": vmware_figures(
+                    (latest_ingestion.snapshot_info or {}).get("vmware")
+                ),
+                # The ingestion page's "Kubernetes" card, label for label, and
+                # the sentences it shows.
+                "kubernetes": {
+                    "figures": kubernetes_figures(
+                        (latest_ingestion.snapshot_info or {}).get("kubernetes")
+                    ),
+                    "messages": kubernetes_card_messages(
+                        (latest_ingestion.snapshot_info or {}).get("kubernetes")
+                    ),
+                },
                 # The ingestion page's snapshot rows and its "Forward Snapshot
                 # Metrics" card: how many devices Forward collected or failed.
                 "snapshot": _guarded_bundle_section(
@@ -2026,503 +2064,389 @@ def _download_json_response(payload, filename):
     return response
 
 
-def _dependency_plan_item_summary(item):
-    return {
-        "index": item.index,
-        "model": item.model_string,
-        "label": item.label,
-        "estimated_changes": item.estimated_changes,
-        "upsert_count": len(item.upsert_rows),
-        "delete_count": len(item.delete_rows),
-        "operation": item.operation,
-        "sync_mode": item.sync_mode,
-        "query_name": item.query_name,
-        "execution_mode": item.execution_mode or "unknown",
-        "fetch_mode": item.fetch_mode or "unknown",
-        "fetch_key_family": item.fetch_key_family or "",
-        "query_runtime_ms": item.query_runtime_ms,
-        "apply_engine": item.apply_engine,
-        "shard_key_count": len(item.shard_keys or ()),
-    }
-
-
-def _dependency_model_result_summary(
-    result,
-    comparison=None,
-    comparison_runtime_ms=None,
-    comparison_queries=None,
-    comparison_sql_ms=None,
-    comparison_error="",
-    attribute_model_comparison=True,
-    comparison_shared_with_sibling_maps=0,
-):
-    # ``fetcher.model_results`` are ForwardModelResult dataclasses, not dicts —
-    # calling result.get(...) on them raised AttributeError and errored the whole
-    # dependency preview (hidden as null-data until 2.2.4 surfaced job errors).
-    from .utilities.query_fetch_execution import ForwardModelResult
-
-    if not isinstance(result, ForwardModelResult):
-        raise TypeError("Dependency preview results must be ForwardModelResult values.")
-    data = result.as_dict()
-    row_count = int(data.get("row_count") or 0)
-    # `comparison` is computed ONCE PER MODEL (`_compare_rows_by_model` pools
-    # every map's rows first), but several maps commonly share a model - all
-    # three `dcim.inventoryitem` maps, for one. Attributing the same
-    # model-wide deletes/creates/updates to every one of those maps counted
-    # the same removals once per map instead of once: a customer's
-    # dependency preview showed 1,394 pending inventory-item removals on a
-    # map that had fetched zero rows, because that map shared its model with
-    # two others. Attributed to exactly one map per model
-    # (`attribute_model_comparison`, set by the caller for the first map it
-    # sees for a given model) - every other map still shows its OWN
-    # Forward-declared numbers, just not a second copy of the shared ones.
-    attribute_comparison = comparison is not None and attribute_model_comparison
-    # Forward's own declared deletes, plus any the comparison itself found -
-    # `dcim.inventoryitem`'s module-native rows arrive as upsert rows and are
-    # deleted by the apply rather than Forward's `delete_rows`, so they are
-    # not in `data["delete_count"]` at all until the comparison classifies
-    # them.
-    durable_state = next(
-        (
-            diagnostic
-            for diagnostic in data.get("diagnostics") or []
-            if diagnostic.get("type") == "durable_workload_state"
+# The page layouts of the plugin's object views (NetBox UI components). The markup of
+# each card is a panel template under templates/forward_netbox/panels/.
+SOURCE_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/inc/brand_bar.html"),
         ),
-        None,
-    )
-    # Forward's declared removals, as the fetch produced them. For a model on
-    # durable workload state that is NOT what the next sync removes: rows the
-    # state has already tombstoned - removed on an earlier run, or never
-    # imported - are declared again on every run and staged never. Counting
-    # them as pending made a customer's routing policy read ~6,300 pending
-    # removals on every preview, forever, with nothing left to remove. The
-    # state's own staged count is the honest number; the rest is reported
-    # separately as already removed.
-    forward_removal_count = int(data.get("delete_count") or 0)
-    staged = (durable_state or {}).get("staged_delete_count")
-    pending_forward_removals = (
-        staged
-        if isinstance(staged, int) and staged <= forward_removal_count
-        else forward_removal_count
-    )
-    delete_count = pending_forward_removals + (
-        int(comparison.get("deletes") or 0) if attribute_comparison else 0
-    )
-    return {
-        "model": data.get("model") or "",
-        "query_name": data.get("query_name") or "",
-        "execution_mode": data.get("execution_mode") or "unknown",
-        "fetch_mode": data.get("fetch_mode") or "unknown",
-        "row_count": row_count,
-        "delete_count": delete_count,
-        "forward_removal_count": forward_removal_count,
-        "already_removed_count": forward_removal_count - pending_forward_removals,
-        "failure_count": int(data.get("failure_count") or 0),
-        "failure_exception": str(data.get("failure_exception") or ""),
-        "failure_reason": str(data.get("failure_reason") or ""),
-        # Per-model change estimate. With a comparison ATTRIBUTED TO THIS MAP
-        # this is how many objects actually differ - creates plus updates,
-        # deletes counted separately by the drift report - so the figure
-        # means what the page has always said it meant. Without one (no
-        # comparison at all, or one shared with a sibling map that already
-        # carries it) it stays the upper bound: this map's own fetched rows,
-        # because nothing was attributed here.
-        "estimated_changes": (
-            comparison["creates"] + comparison["updates"]
-            if attribute_comparison
-            else row_count + delete_count
+    ),
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/source_forward_source.html"),
+            panels.TemplatePanel("inc/panels/tags.html"),
+            panels.CommentsPanel(),
+            panels.PluginContentPanel("left_page"),
+            width=6,
         ),
-        "change_estimate_kind": (
-            "exact_comparison"
-            if attribute_comparison
-            else (
-                "shared_with_sibling_maps"
-                if comparison is not None
-                else "workload_upper_bound"
-            )
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/source_parameters.html"),
+            panels.TemplatePanel("forward_netbox/panels/source_tag_scope_preview.html"),
+            panels.TemplatePanel("forward_netbox/panels/source_parameters_data.html"),
+            panels.TemplatePanel("inc/panels/custom_fields.html"),
+            panels.PluginContentPanel("right_page"),
+            width=6,
         ),
-        # How many OTHER maps target this same model - the comparison is
-        # model-wide either way, so an operator reading one map's numbers
-        # knows there are others to check, whether this is the map carrying
-        # them or not.
-        "comparison_shared_with_sibling_maps": comparison_shared_with_sibling_maps,
-        # WHY this model is not measured, when a comparison exists for it and
-        # raised. Empty for a model with no comparison, and for one that was
-        # measured. An exception name, never a message: messages carry values.
-        "comparison_error": str(comparison_error or ""),
-        # Rows the comparison could not classify because they carry no usable
-        # identity. Reported rather than folded into drift, which would read as
-        # a difference between the two systems when it is a defect in the row.
-        # Attributed with the rest of the comparison - never duplicated per map.
-        "comparison_rejected_rows": (
-            comparison.get("rejected", 0) if attribute_comparison else 0
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
         ),
-        "unchanged_rows": (
-            comparison.get("unchanged", 0) if attribute_comparison else 0
+    ),
+)
+
+SYNC_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/sync_attention.html"),
         ),
-        # How long this model's comparison took. Recorded for every model that
-        # was compared, so a slow one can be named rather than inferred from a
-        # total. `None` where there was no comparison to time.
-        "comparison_runtime_ms": (
-            comparison_runtime_ms if comparison is not None else None
+    ),
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/inc/brand_bar.html"),
         ),
-        # Paired with the runtime so a slow model says WHY it is slow. `None`
-        # for a model with no comparison, exactly as the runtime is: reporting
-        # zero queries for work that never ran would read as "free".
-        "comparison_queries": (comparison_queries if comparison is not None else None),
-        # The share of this model's runtime spent inside the database. Read
-        # WITH the count: a low count and a high SQL share is a slow query to
-        # index; a low count and a low SQL share is Python. `None` where there
-        # was no comparison, for the same reason the others are.
-        "comparison_sql_ms": (comparison_sql_ms if comparison is not None else None),
-        "runtime_ms": float(data.get("runtime_ms") or 0.0),
-        # Preserve aggregate state evidence without copying diagnostic samples or
-        # source identifiers into the preview job payload.
-        "durable_workload_state": durable_state,
-    }
-
-
-def _catalogue_outside_scope_in_netbox(fetcher, model_string):
-    """NetBox entries of routing policy no in-scope device holds, or None.
-
-    The catalogue maps are global policy: a definition only devices outside
-    the sync's tags hold is dropped by the scope, never staged, and - when the
-    source does not prune out-of-scope rows, or the rows predate the durable
-    state - left in NetBox indefinitely. This counts them, by the definition's
-    stored name, so the drift report can say how many there are and the
-    Scope Reconciliation cleanup can act on exactly that set. Local only.
-    """
-    from rq.timeouts import JobTimeoutException
-
-    from .utilities.routing_catalogue_cleanup import outside_scope_entry_queryset
-
-    names = (getattr(fetcher, "catalogue_scope_names", None) or {}).get(model_string)
-    if not names:
-        return None
-    try:
-        return outside_scope_entry_queryset(
-            model_string, names["out_of_scope"] - names["in_scope"]
-        ).count()
-    except JobTimeoutException:
-        raise
-    except Exception:  # noqa: BLE001 - an advisory count must not fail the preview
-        return None
-
-
-def _compare_rows_by_model(sync, rows_by_model):
-    """Compare every model, one at a time, and never let one kill the rest.
-
-    One missing attribute in one model's classification used to raise out of
-    this loop and fail the whole preview job - every model read "Not measured"
-    and the report showed nothing. That was 2.8.8's regression, and its plan
-    recorded per-model isolation as the fix that would have turned the outage
-    into a single cell. A model whose comparison raises is recorded as not
-    measured WITH the exception's name, so the cell says why, and the loop
-    moves on. A job timeout is the one thing not caught: the worker is being
-    torn down, and swallowing it would let the job look finished.
-    """
-    from rq.timeouts import JobTimeoutException
-
-    from .utilities.diagnostics import exception_type
-    from .utilities.drift_comparison import compare_model_rows
-
-    result = {
-        "comparison": {},
-        "runtime_ms": {},
-        "queries": {},
-        "sql_ms": {},
-        "rows": {},
-        "errors": {},
-    }
-    for model_string, rows in rows_by_model.items():
-        meter = _QueryMeter()
-        started = time.perf_counter()
-        try:
-            with connection.execute_wrapper(meter):
-                result["comparison"][model_string] = compare_model_rows(
-                    sync, model_string, rows
-                )
-        except JobTimeoutException:
-            raise
-        except Exception as exc:  # noqa: BLE001 - one model, not the preview
-            result["comparison"][model_string] = None
-            result["errors"][model_string] = exception_type(exc)
-            logger.warning(
-                "Dependency preview could not compare %s (%s); reported as not "
-                "measured.",
-                model_string,
-                exception_type(exc),
-                exc_info=True,
-            )
-        result["runtime_ms"][model_string] = round(
-            (time.perf_counter() - started) * 1000, 1
-        )
-        result["queries"][model_string] = meter.count
-        result["sql_ms"][model_string] = round(meter.seconds * 1000, 1)
-        result["rows"][model_string] = len(rows)
-    return result
-
-
-class _QueryMeter:
-    """Count queries AND time them, through Django's execute wrapper.
-
-    `connection.queries` is only populated under DEBUG, which a release
-    deployment never runs with - so the numbers that matter most are exactly
-    the ones that are absent in production. The wrapper is always active and
-    costs an integer increment and one clock read per query.
-
-    The count alone is ambiguous in the direction that matters. A converged
-    `dcim.macaddress` comparison issues a FLAT handful of queries locally - 13
-    for 4,000 rows, not one per row - so a deployment reporting 276,377 ms will
-    very likely report a low count too, and "low count, high runtime" reads as
-    work inside Python. It has a second reading the count cannot exclude: few
-    queries, each slow. A sequential scan over 122,478 rows, or a Postgres on
-    another host where every round trip costs milliseconds, produces the same
-    low count and wants a database fix, not a Python one. The share of the
-    runtime spent inside `execute` is what separates them.
-
-    The elapsed time is recorded in a `finally` so a query that RAISES still
-    reports what it spent. Dropping it would lose the slowest query in exactly
-    the case where something went wrong.
-    """
-
-    def __init__(self):
-        self.count = 0
-        self.seconds = 0.0
-
-    def __call__(self, execute, sql, params, many, context):
-        self.count += 1
-        started = time.perf_counter()
-        try:
-            return execute(sql, params, many, context)
-        finally:
-            self.seconds += time.perf_counter() - started
-
-
-def _dependency_dry_run_payload(sync, *, client=None):
-    from collections import Counter
-
-    from .utilities.api_usage import record_forward_api_usage
-    from .utilities.branch_budget import build_branch_plan
-    from .utilities.query_fetch import ForwardQueryFetcher
-
-    client = client or sync.source.get_client()
-    fetcher = ForwardQueryFetcher(sync, client, sync.logger)
-    context = fetcher.resolve_context()
-    workloads = fetcher.fetch_workloads(
-        context, include_diagnostics=True, capture_comparison_rows=True
-    )
-    failures = [
-        result for result in fetcher.model_results if int(result.failure_count or 0) > 0
-    ]
-    if failures:
-        failed_models = [result.model_string for result in failures]
-        sample = ", ".join(failed_models[:5])
-        suffix = "" if len(failed_models) <= 5 else ", ..."
-        # Carry WHY, not just which. `failure_exception` and `failure_reason`
-        # are already populated on every failed result, and are already
-        # value-free by construction - an exception class name and a slug from
-        # the diagnostics catalogue. Collecting only `model_string` here threw
-        # them away at the one point an operator reads, so a preview that died
-        # because a published query rejected its parameters said only that two
-        # models had "failed validation", and the reason had to be reproduced
-        # by hand against the live API.
-        reasons = sorted(
-            {
-                f"{result.failure_exception or 'error'}"
-                + (f": {result.failure_reason}" if result.failure_reason else "")
-                for result in failures
-            }
-        )
-        error = ForwardQueryError(
-            "Dependency preview query validation failed for "
-            f"{len(failed_models)} model(s): {sample}{suffix}"
-            + (f" ({'; '.join(reasons[:3])})." if reasons else ".")
-        )
-        error.safe_diagnosis = {
-            "failed_models": failed_models[:20],
-            "failed_model_reasons": reasons[:20],
-        }
-        raise error
-    plan = build_branch_plan(
-        workloads,
-        max_changes_per_staging_item=sync.get_max_changes_per_staging_item(),
-        oversized_bucket_policy="warn",
-    )
-    plan_preview = build_plan_preview(
-        plan, max_changes_per_staging_item=sync.get_max_changes_per_staging_item()
-    )
-    plan_items = [_dependency_plan_item_summary(item) for item in plan]
-    context_dict = context.as_dict()
-
-    # Compare the fetched rows against NetBox so the drift report can state how
-    # many objects actually differ. This is the NetBox-side read the preview
-    # never did; it costs no Forward calls, because the Forward half is already
-    # in `workloads`. Models with no comparison yet return None and keep their
-    # upper-bound estimate rather than reporting a confident zero.
-
-    # Measure against the rows the fetch produced, NOT against `workloads`.
-    #
-    # `workloads` is the PLAN, and the plan legitimately excludes any model with
-    # nothing to stage: `apply_durable_workload_deltas` drops a workload whose
-    # upsert and delete lists are both empty. Building the comparison from it
-    # meant a model that had not changed since the last run was absent from
-    # `comparison_by_model`, so its `.get()` returned None, the report called it
-    # "Not measured", and its estimate fell back to every fetched row.
-    #
-    # The result was an exact inversion: the models in perfect sync were the
-    # ones displayed as maximally uncertain. One deployment saw 30 of 32 models
-    # that way, each showing change candidates precisely equal to its Forward
-    # row count, which is the signature of the fallback rather than of drift.
-    rows_by_model = fetcher.comparison_rows_by_model
-    # Time it, per model.
-    #
-    # This comparison is work the preview did not do before: on a converged
-    # estate every model now classifies its full row set, where previously the
-    # whole thing was skipped and reported as unmeasured. The job cannot time
-    # out over it - `enqueue_forward_job` floors every Forward job at 7200s and
-    # the entire 1M-row merge projection is under 1800s - but "cannot fail" is
-    # not the same as "costs nothing", and how long it actually takes on a large
-    # fabric has never been observed.
-    #
-    # So the preview reports its own cost instead of anyone estimating it. The
-    # numbers arrive with the payload, from the estate that has the scale.
-    # Count queries as well as milliseconds.
-    #
-    # A runtime alone cannot tell the two failure shapes apart, and they want
-    # opposite fixes. A deployment reported `dcim.macaddress` at 276,377 ms for
-    # 122,478 fully converged rows - 2.26 ms/row against 0.065 ms/row measured
-    # locally for the same converged shape. Time says "slow"; only a query count
-    # says whether it is slow because it issued a hundred thousand queries or
-    # slow inside Python. Every hypothesis tested locally against that number
-    # was eliminated, and the next one needs this to be worth testing.
-    #
-    # `connection.queries` is only populated when DEBUG is on, so the count is
-    # taken from the cursor-execution wrapper instead, which is always active
-    # and adds one integer increment per query.
-    compared = _compare_rows_by_model(sync, rows_by_model)
-    comparison_by_model = compared["comparison"]
-    comparison_runtime_ms_by_model = compared["runtime_ms"]
-    comparison_queries_by_model = compared["queries"]
-    comparison_sql_ms_by_model = compared["sql_ms"]
-    comparison_rows_by_model_count = compared["rows"]
-    comparison_error_by_model = compared["errors"]
-    measured_models = sum(
-        1 for value in comparison_by_model.values() if value is not None
-    )
-    # Rows the comparison actually read, counted only for models it could
-    # compare. Rows handed to a model with no comparison were not measured, and
-    # including them would make the cost per row look better than it is.
-    compared_rows = sum(
-        count
-        for model_string, count in comparison_rows_by_model_count.items()
-        if comparison_by_model.get(model_string) is not None
-    )
-    comparison_runtime_ms = round(
-        sum(
-            runtime
-            for model_string, runtime in comparison_runtime_ms_by_model.items()
-            if comparison_by_model.get(model_string) is not None
+    ),
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/sync_sync_information.html"),
+            panels.TemplatePanel("inc/panels/tags.html"),
+            panels.PluginContentPanel("left_page"),
+            width=6,
         ),
-        1,
-    )
-    # Summed over the same models as the runtime, so cost per row and queries
-    # per row are read from the same denominator.
-    comparison_queries = sum(
-        queries
-        for model_string, queries in comparison_queries_by_model.items()
-        if comparison_by_model.get(model_string) is not None
-    )
-    # Same denominator again, so the SQL share of the runtime is read against
-    # the runtime it is a share OF.
-    comparison_sql_ms = round(
-        sum(
-            sql_ms
-            for model_string, sql_ms in comparison_sql_ms_by_model.items()
-            if comparison_by_model.get(model_string) is not None
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/sync_baseline_lane.html"),
+            panels.TemplatePanel("forward_netbox/panels/sync_query_drift.html"),
+            panels.TemplatePanel("forward_netbox/panels/sync_enabled_models.html"),
+            panels.TemplatePanel("forward_netbox/panels/sync_parameters.html"),
+            panels.TemplatePanel("forward_netbox/panels/sync_workload_preview.html"),
+            panels.TemplatePanel("forward_netbox/panels/sync_execution_summary.html"),
+            panels.TemplatePanel("forward_netbox/panels/sync_analysis_summary.html"),
+            panels.TemplatePanel("forward_netbox/panels/sync_advisory_summary.html"),
+            panels.TemplatePanel("inc/panels/custom_fields.html"),
+            panels.PluginContentPanel("right_page"),
+            width=6,
         ),
-        1,
-    )
-    # Several maps commonly target one model (every built-in `dcim.inventoryitem`
-    # map, for one); `comparison_by_model` is computed once per model, not once
-    # per map. Attributed to the first map seen for each model, in fetch order -
-    # every other map still reports its own Forward-declared numbers, never a
-    # second copy of the shared comparison. See `_dependency_model_result_summary`.
-    model_strings = [
-        result.as_dict().get("model") or "" for result in fetcher.model_results
-    ]
-    sibling_map_counts = Counter(model_strings)
-    attributed_models = set()
-    model_results = []
-    for result, model_string in zip(fetcher.model_results, model_strings):
-        attribute_here = model_string not in attributed_models
-        attributed_models.add(model_string)
-        model_results.append(
-            _dependency_model_result_summary(
-                result,
-                comparison=comparison_by_model.get(model_string),
-                comparison_runtime_ms=comparison_runtime_ms_by_model.get(model_string),
-                comparison_queries=comparison_queries_by_model.get(model_string),
-                comparison_sql_ms=comparison_sql_ms_by_model.get(model_string),
-                comparison_error=comparison_error_by_model.get(model_string, ""),
-                attribute_model_comparison=attribute_here,
-                comparison_shared_with_sibling_maps=sibling_map_counts[model_string]
-                - 1,
-            )
-        )
-        if attribute_here:
-            outside = _catalogue_outside_scope_in_netbox(fetcher, model_string)
-            if outside is not None:
-                model_results[-1]["outside_scope_in_netbox_count"] = outside
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
+        ),
+    ),
+)
 
-    return {
-        "generated_at": timezone.now().isoformat(),
-        "sync": {
-            "pk": sync.pk,
-            "name": sync.name,
-            "source": sync.source_id,
-        },
-        "context": {
-            "network_id": context_dict.get("network_id"),
-            "snapshot_id": context_dict.get("snapshot_id"),
-            "snapshot_selector": context_dict.get("snapshot_selector"),
-        },
-        "plan_preview": plan_preview,
-        "plan_items_count": len(plan_items),
-        "plan_items_truncated": len(plan_items) > _PREVIEW_PLAN_ITEM_LIMIT,
-        "plan_items": plan_items[:_PREVIEW_PLAN_ITEM_LIMIT],
-        # Payload-level kind describes the weakest model in the set, so a
-        # partially compared preview never advertises itself as exact.
-        "change_estimate_kind": (
-            "exact_comparison"
-            if comparison_by_model and measured_models == len(comparison_by_model)
-            else "workload_upper_bound"
+INGESTION_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/inc/brand_bar.html"),
         ),
-        "comparison_coverage": {
-            "measured_models": measured_models,
-            "total_models": len(comparison_by_model),
-            # What the measurement cost, reported rather than estimated.
-            "runtime_ms": comparison_runtime_ms,
-            # Queries alongside milliseconds, because the two distinguish the
-            # only fix directions that differ: a high count is chatter to
-            # batch, a low count with a high runtime is work inside Python.
-            "queries": comparison_queries,
-            # How much of that runtime was spent inside the database. A low
-            # count says nothing about whether those few queries were slow;
-            # this does, and it is the difference between an index and a
-            # rewrite.
-            "sql_ms": comparison_sql_ms,
-            "rows_compared": compared_rows,
-        },
-        "model_results": model_results,
-        "forward_api_usage": record_forward_api_usage(sync, client),
-    }
+    ),
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/ingestion_information.html"),
+            panels.PluginContentPanel("left_page"),
+            panels.TemplatePanel("forward_netbox/panels/ingestion_statistics.html"),
+            width=6,
+        ),
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/ingestion_progress.html"),
+            panels.TemplatePanel(
+                "forward_netbox/panels/ingestion_change_explainability.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/ingestion_forward_snapshot_metrics.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/ingestion_snapshot_metrics_raw.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/ingestion_fast_baseline_attestation.html"
+            ),
+            panels.TemplatePanel("forward_netbox/panels/ingestion_vmware.html"),
+            panels.TemplatePanel("forward_netbox/panels/ingestion_kubernetes.html"),
+            panels.TemplatePanel("forward_netbox/panels/ingestion_model_results.html"),
+            panels.TemplatePanel(
+                "forward_netbox/panels/ingestion_execution_summary.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/ingestion_workload_preview.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/ingestion_analysis_summary.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/ingestion_advisory_summary.html"
+            ),
+            panels.TemplatePanel("inc/panels/custom_fields.html"),
+            panels.PluginContentPanel("right_page"),
+            width=6,
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/ingestion_logs.html"),
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
+        ),
+    ),
+)
+
+INGESTION_ISSUE_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel(
+                "forward_netbox/panels/ingestion_issue_ingestion_issue.html"
+            ),
+            panels.TemplatePanel("forward_netbox/panels/ingestion_issue_message.html"),
+            panels.PluginContentPanel("left_page"),
+            width=6,
+        ),
+        layout.Column(
+            panels.TemplatePanel(
+                "forward_netbox/panels/ingestion_issue_diagnosis.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/ingestion_issue_conflicting_values.html"
+            ),
+            panels.TemplatePanel("forward_netbox/panels/ingestion_issue_identity.html"),
+            panels.PluginContentPanel("right_page"),
+            width=6,
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
+        ),
+    ),
+)
+
+NQEMAP_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/nqemap_forward_nqe_map.html"),
+            panels.TemplatePanel("inc/panels/custom_fields.html"),
+            panels.PluginContentPanel("left_page"),
+            width=6,
+        ),
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/nqemap_nqe_query.html"),
+            panels.TemplatePanel("forward_netbox/panels/nqemap_parameters.html"),
+            panels.TemplatePanel("forward_netbox/panels/nqemap_coalesce_fields.html"),
+            panels.PluginContentPanel("right_page"),
+            width=6,
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
+        ),
+    ),
+)
+
+DRIFT_POLICY_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel(
+                "forward_netbox/panels/drift_policy_drift_policy.html"
+            ),
+            panels.PluginContentPanel("left_page"),
+            panels.PluginContentPanel("right_page"),
+            width=6,
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
+        ),
+    ),
+)
+
+VALIDATION_RUN_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel(
+                "forward_netbox/panels/validation_run_validation_run.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/validation_run_force_allow_details.html"
+            ),
+            panels.PluginContentPanel("left_page"),
+            width=6,
+        ),
+        layout.Column(
+            panels.TemplatePanel(
+                "forward_netbox/panels/validation_run_blocking_reasons.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/validation_run_drift_summary.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/validation_run_model_results.html"
+            ),
+            panels.PluginContentPanel("right_page"),
+            width=6,
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
+        ),
+    ),
+)
+
+DEVICE_ANALYSIS_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel(
+                "forward_netbox/panels/device_analysis_device_analysis.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/device_analysis_collection.html"
+            ),
+            panels.PluginContentPanel("left_page"),
+            width=6,
+        ),
+        layout.Column(
+            panels.TemplatePanel(
+                "forward_netbox/panels/device_analysis_operational.html"
+            ),
+            panels.TemplatePanel(
+                "forward_netbox/panels/device_analysis_confirmed_vulnerable_cves.html"
+            ),
+            panels.PluginContentPanel("right_page"),
+            width=6,
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
+        ),
+    ),
+)
+
+CHANGE_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/change_change.html"),
+            panels.TemplatePanel("forward_netbox/panels/change_snapshots.html"),
+            panels.TemplatePanel("forward_netbox/panels/change_applied.html"),
+            panels.PluginContentPanel("left_page"),
+            width=6,
+        ),
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/change_criteria.html"),
+            panels.TemplatePanel("forward_netbox/panels/change_evidence.html"),
+            panels.TemplatePanel("forward_netbox/panels/change_validation.html"),
+            panels.TemplatePanel(
+                "forward_netbox/panels/change_what_forward_allows_here.html"
+            ),
+            panels.TemplatePanel("forward_netbox/panels/change_predict.html"),
+            panels.TemplatePanel("forward_netbox/panels/change_proposal.html"),
+            panels.TemplatePanel("forward_netbox/panels/change_scope.html"),
+            panels.TemplatePanel(
+                "forward_netbox/panels/change_forward_workspace_and_verification.html"
+            ),
+            panels.TemplatePanel("forward_netbox/panels/change_reviews.html"),
+            panels.TemplatePanel("forward_netbox/panels/change_comments.html"),
+            panels.TemplatePanel("forward_netbox/panels/change_next_steps.html"),
+            panels.PluginContentPanel("right_page"),
+            width=6,
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
+        ),
+    ),
+)
+
+CHANGE_POLICY_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/change_policy_policy.html"),
+            panels.PluginContentPanel("left_page"),
+            width=6,
+        ),
+        layout.Column(
+            panels.TemplatePanel(
+                "forward_netbox/panels/change_policy_scope_rules.html"
+            ),
+            panels.PluginContentPanel("right_page"),
+            width=6,
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel(
+                "forward_netbox/panels/change_policy_reviewer_rules.html"
+            ),
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
+        ),
+    ),
+)
+
+VALIDATION_POLICY_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/validation_policy_policy.html"),
+            panels.PluginContentPanel("left_page"),
+            width=6,
+        ),
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/validation_policy_scope.html"),
+            panels.PluginContentPanel("right_page"),
+            width=6,
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel("forward_netbox/panels/validation_policy_rules.html"),
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
+        ),
+    ),
+)
+
+CHANGE_VALIDATION_RUN_LAYOUT = layout.Layout(
+    layout.Row(
+        layout.Column(
+            panels.TemplatePanel(
+                "forward_netbox/panels/change_validation_run_run.html"
+            ),
+            panels.PluginContentPanel("left_page"),
+            width=5,
+        ),
+        layout.Column(
+            panels.TemplatePanel(
+                "forward_netbox/panels/change_validation_run_results.html"
+            ),
+            panels.PluginContentPanel("right_page"),
+            width=7,
+        ),
+    ),
+    layout.Row(
+        layout.Column(
+            panels.PluginContentPanel("full_width_page"),
+        ),
+    ),
+)
 
 
 @register_model_view(ForwardSource, "list", path="", detail=False)
 class ForwardSourceListView(generic.ObjectListView):
     queryset = ForwardSource.objects.all()
-    filterset = ForwardSourceFilterSet
+    filterset = None
+    filterset_form = ForwardSourceFilterForm
     table = ForwardSourceTable
     actions = (AddObject, BulkExport, BulkEdit, BulkRename, BulkDelete)
 
@@ -2537,11 +2461,15 @@ class ForwardSourceEditView(generic.ObjectEditView):
 @register_model_view(ForwardSource)
 class ForwardSourceView(generic.ObjectView):
     queryset = ForwardSource.objects.all()
+    layout = SOURCE_LAYOUT
     template_name = "forward_netbox/forwardsource.html"
 
     def get_extra_context(self, request, instance):
         return {
-            "masked_parameters": instance.get_masked_parameters(),
+            "masked_parameters": {
+                **instance.get_masked_parameters(),
+                **shown_vmware_parameters(instance.parameters),
+            },
             "tag_scope_preview": instance.get_tag_scope_preview(),
         }
 
@@ -2572,7 +2500,8 @@ class ForwardSourceBulkDeleteView(generic.BulkDeleteView):
 @register_model_view(ForwardNQEMap, "list", path="", detail=False)
 class ForwardNQEMapListView(generic.ObjectListView):
     queryset = ForwardNQEMap.objects.select_related("netbox_model")
-    filterset = ForwardNQEMapFilterSet
+    filterset = None
+    filterset_form = ForwardNQEMapFilterForm
     table = ForwardNQEMapTable
     actions = (AddObject, BulkExport, BulkEdit, BulkRename, BulkDelete)
 
@@ -2588,6 +2517,7 @@ class ForwardNQEMapEditView(generic.ObjectEditView):
 @register_model_view(ForwardNQEMap)
 class ForwardNQEMapView(generic.ObjectView):
     queryset = ForwardNQEMap.objects.select_related("netbox_model")
+    layout = NQEMAP_LAYOUT
     template_name = "forward_netbox/forwardnqemap.html"
 
 
@@ -2751,7 +2681,8 @@ class ForwardNQEMapBulkDeleteView(generic.BulkDeleteView):
 @register_model_view(ForwardSync, "list", path="", detail=False)
 class ForwardSyncListView(generic.ObjectListView):
     queryset = ForwardSync.objects.all()
-    filterset = ForwardSyncFilterSet
+    filterset = None
+    filterset_form = ForwardSyncFilterForm
     table = ForwardSyncTable
     actions = (AddObject, BulkExport, BulkEdit, BulkRename, BulkDelete)
 
@@ -2770,6 +2701,7 @@ class ForwardSyncEditView(generic.ObjectEditView):
 @register_model_view(ForwardSync)
 class ForwardSyncView(generic.ObjectView):
     queryset = ForwardSync.objects.all()
+    layout = SYNC_LAYOUT
     template_name = "forward_netbox/forwardsync.html"
 
     def get_extra_context(self, request, instance):
@@ -2904,12 +2836,12 @@ class ForwardSyncRefreshDeviceAnalysisView(BaseObjectView):
 
     def post(self, request, pk):
         # Live NQE over all devices — runs as a background job.
-        from .jobs import DeviceAnalysisRefreshJob
+        from .ports.web_jobs import enqueue_device_analysis_refresh
 
         sync = get_object_or_404(self.queryset, pk=pk)
-        job = DeviceAnalysisRefreshJob.enqueue(
-            instance=sync,
-            user=request.user,
+        job = enqueue_device_analysis_refresh(
+            sync,
+            request.user,
             name=f"{sync.name} - refresh device analysis",
         )
         messages.success(
@@ -2941,7 +2873,7 @@ class ForwardSyncDriftReportView(BaseObjectView):
         from core.models import Job
         from django.contrib.contenttypes.models import ContentType
 
-        from .utilities.drift_explanations import COLUMN_HELP
+        from .ports.web_values import COLUMN_HELP
         from .utilities.drift_report import (
             build_latest_sync_evidence,
             compute_drift_report,
@@ -3134,18 +3066,6 @@ class ForwardStartValidationView(BaseObjectView):
         return redirect(sync.get_absolute_url())
 
 
-def _latest_scope_reconciliation_job(sync):
-    """See `scope_reconciliation.latest_scope_report_job`.
-
-    Kept as a name in this module because the views and their tests call it
-    here; the logic lives beside the report it reads so the device-page panel
-    can use it without importing views.
-    """
-    from .utilities.scope_reconciliation import latest_scope_report_job
-
-    return latest_scope_report_job(sync)
-
-
 def _site_relabel_pairs_payload(sync):
     """Counts only, for the scope-reconciliation page's merge card.
 
@@ -3187,7 +3107,9 @@ def _held_device_names(report):
     from dcim.models import Device
 
     pks = {entry["older_pk"] for entry in report.get("held") or ()}
-    names = dict(Device.objects.filter(pk__in=pks).values_list("pk", "name"))
+    names = dict(
+        user_visible(Device.objects.all()).filter(pk__in=pks).values_list("pk", "name")
+    )
     by_reason = {}
     for entry in report.get("held") or ():
         name = names.get(entry["older_pk"])
@@ -3471,23 +3393,6 @@ def _stale_row_cleanup_payload(sync):
     }
 
 
-# The "Platforms a Sync Run Blanked" card's figures, in page order, and the stored
-# key behind each. The card renders these labels and the bundle repeats them
-# (`ui_figures`), so a number read off the card can be found there by its words.
-PLATFORM_RESTORE_FIGURES = (
-    ("Blanked by this sync", "blanked_by_this_sync"),
-    ("Restorable", "restorable"),
-    ("Held", "held_total"),
-)
-# The restorable count split by what is edited: the same figure, by model.
-PLATFORM_RESTORE_SPLIT = (
-    ("Restorable: devices", "dcim.device"),
-    ("Restorable: virtual machines", "virtualization.virtualmachine"),
-    ("Restorable: config contexts", "extras.configcontext"),
-)
-PLATFORM_RESTORE_CARD = "Platforms a Sync Run Blanked"
-
-
 SITE_RULES_CARD = "Site Mapping Rules"
 
 
@@ -3516,263 +3421,6 @@ def _site_rules_card(payload):
     }
 
 
-UNMANAGED_DELETE_CARD = "Unmanaged Delete: Last Result"
-# (card label, key in the payload's `values`); the card renders these labels and
-# the bundle repeats them in `ui_figures`.
-UNMANAGED_DELETE_FIGURES = (
-    ("Deleted", "deleted"),
-    ("Held by routing records", "held_by_routing"),
-    ("Held by other records", "held_by_other"),
-    ("Refused, not eligible", "refused"),
-    ("Left for a later run (over the cap)", "over_cap"),
-    ("Held and still in NetBox", "still_in_netbox"),
-)
-
-
-def _unmanaged_delete_payload(sync, *, with_names=False):
-    """The last unmanaged delete: what it removed, what it held, and why.
-
-    A local read of the stored job. Held devices are listed by pk, with their
-    names only for the page (``with_names``); the bundle never carries names.
-    """
-    from core.choices import JobStatusChoices
-    from core.models import Job
-    from django.contrib.contenttypes.models import ContentType
-
-    from .utilities.scope_reconciliation import summarize_held_devices
-
-    job = (
-        Job.objects.filter(
-            object_type=ContentType.objects.get_for_model(ForwardSync),
-            object_id=sync.pk,
-            name__icontains="prune unmanaged",
-            status=JobStatusChoices.STATUS_COMPLETED,
-        )
-        .order_by("-created")
-        .first()
-    )
-    data = job.data if job is not None and isinstance(job.data, dict) else {}
-    card = {"page": "Scope Reconciliation", "card": UNMANAGED_DELETE_CARD}
-    if "pruned_device_count" not in data:
-        return {
-            "available": False,
-            "figures": [],
-            "ui_figures": [],
-            "held": [],
-            "next_step": "",
-        }
-    # A job from before the per-device record only has counts. Say so, instead of
-    # reading its missing detail as "nothing was held".
-    legacy = "protected_by_device" not in data
-    held_by_device = {
-        int(pk): counts
-        for pk, counts in (data.get("protected_by_device") or {}).items()
-        if str(pk).isdigit()
-    }
-    still_here = set(
-        Device.objects.filter(pk__in=list(held_by_device)).values_list("pk", flat=True)
-    )
-    held_here = {pk: held_by_device[pk] for pk in sorted(still_here)}
-    still = summarize_held_devices(
-        held_here, option_was_on=bool(data.get("release_routing"))
-    )
-    reasons = data.get("refused_device_pks_by_reason") or {}
-    over_cap = len(reasons.get("over_cap") or ())
-    refused = sum(len(pks) for key, pks in reasons.items() if key != "over_cap")
-    not_recorded = "not recorded (older run)"
-    values = {
-        "deleted": int(data.get("pruned_device_count") or 0),
-        "held_by_routing": not_recorded if legacy else still["freed_by_routing_option"],
-        "held_by_other": not_recorded if legacy else still["needs_other_records"],
-        "refused": refused,
-        "over_cap": over_cap,
-        "still_in_netbox": not_recorded if legacy else still["held_devices"],
-    }
-    if legacy:
-        next_step = "legacy" if int(data.get("protected_device_count") or 0) else ""
-    elif still["freed_by_routing_option"]:
-        next_step = "release_routing"
-    elif still["held_devices"]:
-        next_step = "other_records"
-    else:
-        next_step = ""
-    figures = [(label, values[key]) for label, key in UNMANAGED_DELETE_FIGURES]
-    when = job.completed.isoformat() if getattr(job, "completed", None) else None
-    held_rows = []
-    if with_names:
-        shown = list(held_here)[:25]
-        devices = {d.pk: d for d in Device.objects.filter(pk__in=shown)}
-        held_rows = [
-            {"device": devices[pk], "held_by": _blocker_labels(held_here[pk])}
-            for pk in shown
-            if pk in devices
-        ]
-    return {
-        "available": True,
-        "job": job.pk,
-        "finished_at": when,
-        "finished_label": (
-            job.completed.strftime("%Y-%m-%d %H:%M UTC")
-            if getattr(job, "completed", None)
-            else ""
-        ),
-        "release_routing_used": bool(data.get("release_routing")),
-        "legacy": legacy,
-        "legacy_held_count": int(data.get("protected_device_count") or 0),
-        "legacy_held_by_model": data.get("protected_by_model") or {},
-        "values": values,
-        "figures": figures,
-        "held": [{"pk": pk, "held_by": counts} for pk, counts in held_here.items()],
-        "held_rows": held_rows,
-        "held_still_in_netbox": still,
-        "next_step": next_step,
-        "ui_figures": [
-            {
-                **card,
-                "model": None,
-                "label": label,
-                "value": value,
-                "computed_at": when,
-            }
-            for label, value in figures
-        ],
-    }
-
-
-def _platform_restore_payload(sync):
-    """The latest platform-restore preview and restore, as the card shows them.
-
-    A local read of the stored jobs: the preview job computed the counts (the
-    figure's "when" is its `generated_at`), and the restore job recomputes its
-    own plan and restores no more than the preview showed.
-    """
-    from core.choices import JobStatusChoices
-    from core.models import Job
-    from django.contrib.contenttypes.models import ContentType
-
-    from .utilities.platform_restore import latest_preview_job
-    from .utilities.platform_restore import PlatformRestoreRefused
-    from .utilities.platform_restore import PREVIEW_JOB_SUFFIX
-    from .utilities.platform_restore import reviewed_preview
-
-    object_type = ContentType.objects.get_for_model(ForwardSync)
-    preview = latest_preview_job(sync)
-    data = (
-        preview.data if preview is not None and isinstance(preview.data, dict) else {}
-    )
-    available = "restorable" in data and bool(data.get("generated_at"))
-    held = dict(data.get("held") or {})
-    values = {
-        "blanked_by_this_sync": int(data.get("blanked_by_this_sync") or 0),
-        "restorable": int(data.get("restorable") or 0),
-        "held_total": sum(int(count or 0) for count in held.values()),
-    }
-    # A run that finalized after the preview makes it too old to restore from.
-    refused = None
-    if available:
-        try:
-            reviewed_preview(sync, preview.pk)
-        except PlatformRestoreRefused as exc:
-            refused = exc.reason
-    restore = (
-        Job.objects.filter(
-            object_type=object_type,
-            object_id=sync.pk,
-            name__icontains="restore platforms",
-        )
-        .exclude(status__in=(JobStatusChoices.STATUS_PENDING,))
-        .order_by("-created")
-        .first()
-    )
-    restore_data = (
-        restore.data if restore is not None and isinstance(restore.data, dict) else {}
-    )
-    failed = (
-        Job.objects.filter(
-            object_type=object_type,
-            object_id=sync.pk,
-            name__icontains=PREVIEW_JOB_SUFFIX,
-            status__in=(
-                JobStatusChoices.STATUS_FAILED,
-                JobStatusChoices.STATUS_ERRORED,
-            ),
-        )
-        .order_by("-created")
-        .first()
-    )
-    error = None
-    if failed is not None and (preview is None or failed.created > preview.created):
-        error = (
-            (failed.data or {}).get("error") if isinstance(failed.data, dict) else None
-        )
-        error = error or "The last preview failed; see its job."
-    generated_at = data.get("generated_at")
-    card = {"page": "Scope Reconciliation", "card": PLATFORM_RESTORE_CARD}
-    figures = [(label, values[key]) for label, key in PLATFORM_RESTORE_FIGURES]
-    by_model = data.get("restorable_by_model") or {}
-    split = [
-        (label, int(by_model.get(model) or 0))
-        for label, model in PLATFORM_RESTORE_SPLIT
-    ]
-    figures[2:2] = split
-    return {
-        "available": available,
-        "preview_job": getattr(preview, "pk", None),
-        "generated_at": generated_at,
-        "error": error,
-        "preview_refused": refused,
-        "blanked_by_this_sync": values["blanked_by_this_sync"],
-        "restorable": values["restorable"],
-        "held": values["held_total"],
-        "held_by_reason": sorted(held.items()),
-        "figures": figures,
-        "last_restore": {
-            "job": getattr(restore, "pk", None),
-            "status": getattr(restore, "status", None),
-            "finished_at": restore_data.get("finished_at"),
-            "refused": restore_data.get("refused"),
-            "restored": restore_data.get("restored"),
-        },
-        # The card's figures under the card's labels, for the support bundle.
-        "ui_figures": [
-            {
-                **card,
-                "model": None,
-                "label": label,
-                "value": value,
-                "computed_at": generated_at,
-            }
-            for label, value in figures
-        ]
-        + [
-            {
-                **card,
-                "model": None,
-                "label": f"Held: {reason}",
-                "value": count,
-                "computed_at": generated_at,
-            }
-            for reason, count in sorted(held.items())
-        ]
-        + [
-            {
-                **card,
-                "model": None,
-                "label": "Last restore ... restored",
-                "value": restore_data.get("restored"),
-                "computed_at": restore_data.get("finished_at"),
-            }
-        ],
-    }
-
-
-def _scope_reconciliation_payload(job):
-    """See `scope_reconciliation.stored_scope_report`."""
-    from .utilities.scope_reconciliation import stored_scope_report
-
-    return stored_scope_report(job)
-
-
 @register_model_view(
     ForwardSync,
     "refresh_scope_reconciliation",
@@ -3796,7 +3444,7 @@ class ForwardSyncRefreshScopeReconciliationView(BaseObjectView):
         )
 
     def post(self, request, pk):
-        from .jobs import ScopeReconciliationJob
+        from .ports.web_jobs import enqueue_scope_reconciliation
 
         sync = get_object_or_404(self.queryset, pk=pk)
         # Go through the runner's own `enqueue`, which passes `cls.handle` to
@@ -3804,9 +3452,9 @@ class ForwardSyncRefreshScopeReconciliationView(BaseObjectView):
         # `queue.enqueue()` as a class object, which RQ rejects outright -
         # "Expected a callable or a string" - after the Job row was already
         # written, so the work looked queued and the operator got a 500.
-        ScopeReconciliationJob.enqueue(
-            instance=sync,
-            user=request.user,
+        enqueue_scope_reconciliation(
+            sync,
+            request.user,
             name=f"{sync.name} - scope reconciliation",
         )
         messages.success(
@@ -3888,60 +3536,6 @@ _DEVICE_LISTS = {
 }
 
 
-# The half whose members are derived from `unclaimed`, not stored with it.
-UNCLAIMED_TWINS = "unclaimed_twins"
-
-
-def _unclaimed_name_twins(sync, unclaimed_ids):
-    """The unclaimed devices that share a name with a device this sync manages.
-
-    Forward names a device once, and a NetBox site holds a name once, so the
-    same name at two sites is two NetBox devices for one Forward device: the
-    managed one, and an older copy another source or an earlier version of this
-    sync left behind. The site-relabel repair only pairs devices this sync
-    created, so these were counted as "not claimed" and nothing said they were
-    copies. Names are compared case-insensitively, as NetBox does.
-    """
-    from .models import ForwardDeviceIdentity
-
-    if not unclaimed_ids:
-        return []
-    managed = {
-        str(name).casefold()
-        for name in Device.objects.filter(
-            pk__in=ForwardDeviceIdentity.objects.filter(
-                sync=sync, device__isnull=False
-            ).values("device_id")
-        )
-        .exclude(pk__in=unclaimed_ids)
-        .values_list("name", flat=True)
-        if name
-    }
-    return [
-        pk
-        for pk, name in Device.objects.filter(pk__in=unclaimed_ids).values_list(
-            "pk", "name"
-        )
-        if str(name or "").casefold() in managed
-    ]
-
-
-def _stored_device_ids(sync, section, half):
-    """The device primary keys one stored report list names, and its metadata."""
-    report_job = _latest_scope_reconciliation_job(sync)
-    payload, generated_at, report_error = _scope_reconciliation_payload(report_job)
-    holder = payload.get(section) or {} if section else payload
-    key = "unclaimed" if half == UNCLAIMED_TWINS else half
-    device_ids = [
-        device_id
-        for device_id in holder.get(f"{key}_device_ids") or []
-        if isinstance(device_id, int)
-    ]
-    if half == UNCLAIMED_TWINS:
-        device_ids = _unclaimed_name_twins(sync, device_ids)
-    return device_ids, generated_at, report_error, report_job is None
-
-
 class _ForwardSyncUncoveredDevicesView(generic.ObjectChildrenView):
     """List one half of "carry no include tag" in full, from the stored report.
 
@@ -3981,7 +3575,7 @@ class _ForwardSyncUncoveredDevicesView(generic.ObjectChildrenView):
         return "forward_netbox.view_forwardsync"
 
     def get_children(self, request, parent):
-        device_ids, generated_at, report_error, pending = _stored_device_ids(
+        device_ids, generated_at, report_error, pending = stored_device_ids(
             parent, self.section, self.half
         )
         self._report = {
@@ -4114,18 +3708,24 @@ def _select_all_to_stored_list(request):
         return ""
     sync_pk = request.GET.get("forward_sync") or ""
     spec = _DEVICE_LISTS.get(request.GET.get("forward_list") or "")
-    sync = ForwardSync.objects.filter(pk=sync_pk).first() if sync_pk.isdigit() else None
+    sync = (
+        ForwardSync.objects.restrict(request.user, "view").filter(pk=sync_pk).first()
+        if sync_pk.isdigit()
+        else None
+    )
     if sync is None or spec is None:
         return _(
             "Select all is only available from a Forward device list. Select "
             "the devices on the page instead."
         )
-    device_ids = _stored_device_ids(sync, *spec)[0]
+    device_ids = stored_device_ids(sync, *spec)[0]
     # The list page can be filtered or searched; "select all" means the rows
     # shown, so the stored list is narrowed by the same filters.
     device_ids = list(
         DeviceFilterSet(
-            request.GET, Device.objects.filter(pk__in=device_ids), request=request
+            request.GET,
+            Device.objects.restrict(request.user, "view").filter(pk__in=device_ids),
+            request=request,
         ).qs.values_list("pk", flat=True)
     )
     post = request.POST.copy()
@@ -4215,8 +3815,12 @@ class ForwardDeviceListPruneUnmanagedView(View):
 
     @staticmethod
     def _sync(request):
+        # Queuing the prune is an action of the sync, so only a sync the user
+        # may run is found.
         raw = request.GET.get("forward_sync") or ""
-        return ForwardSync.objects.filter(pk=raw).first() if raw.isdigit() else None
+        if not raw.isdigit():
+            return None
+        return ForwardSync.objects.restrict(request.user, "run").filter(pk=raw).first()
 
     def _back(self, request):
         sync = self._sync(request)
@@ -4314,7 +3918,7 @@ class ForwardDeviceListPruneUnmanagedView(View):
         for device_row in rows:
             held = survey["by_device"].get(device_row["device"].pk)
             device_row["checked"] = held is not None
-            device_row["held_by"] = _blocker_labels(dict(held or ()))
+            device_row["held_by"] = blocker_labels(dict(held or ()))
         return render(
             request,
             self.template_name,
@@ -4371,9 +3975,11 @@ def _delete_blockers(device_pks):
     routing, other, foreign = Counter(), Counter(), Counter()
     cache = {}
     interface_type = ContentType.objects.get_for_model(Interface)
-    for device in Device.objects.filter(pk__in=device_pks):
+    for device in user_visible(Device.objects.all()).filter(pk__in=device_pks):
         own_interfaces = set(
-            Interface.objects.filter(device_id=device.pk).values_list("pk", flat=True)
+            user_visible(Interface.objects.all())
+            .filter(device_id=device.pk)
+            .values_list("pk", flat=True)
         )
         for blocker in _objects_protecting_device(
             device, using=router.db_for_write(Device)
@@ -4422,7 +4028,7 @@ def _delete_blocked_explanation(device_pks):
                 "devices again and tick the box to also delete the routing "
                 "records."
             )
-            % {"labels": _blocker_labels(blockers["routing"])}
+            % {"labels": blocker_labels(blockers["routing"])}
         )
     if blockers.get("foreign"):
         parts.append(
@@ -4432,7 +4038,7 @@ def _delete_blocked_explanation(device_pks):
                 "devices again and tick the box: those records are kept and "
                 "the addresses only leave these devices' interfaces."
             )
-            % {"labels": _blocker_labels(blockers["foreign"])}
+            % {"labels": blocker_labels(blockers["foreign"])}
         )
     if blockers["other"]:
         parts.append(
@@ -4440,16 +4046,12 @@ def _delete_blocked_explanation(device_pks):
                 "Other records block the delete and have to be removed or "
                 "changed first: %(labels)s."
             )
-            % {"labels": _blocker_labels(blockers["other"])}
+            % {"labels": blocker_labels(blockers["other"])}
         )
     return " ".join(parts) or _(
         "The devices could not be deleted. NetBox's message above lists the "
         "dependent objects."
     )
-
-
-def _blocker_labels(counts):
-    return ", ".join(f"{label} x{count}" for label, count in sorted(counts.items()))
 
 
 class ForwardDeviceListBulkDeleteView(DeviceBulkDeleteView):
@@ -4559,28 +4161,6 @@ class ForwardDeviceListBulkDeleteView(DeviceBulkDeleteView):
         return response
 
 
-def _primary_ip_unrecorded_count(sync, outcomes):
-    """Devices with an address but no primary IP that the last management step
-    recorded nothing for (0 when the log carries no per-device lines)."""
-    if outcomes is None:
-        return 0
-    from dcim.models import Device
-
-    from .models import ForwardDeviceIdentity
-    from .utilities.primary_ip_reasons import classify_primary_ip_devices
-    from .utilities.primary_ip_reasons import outcome_split
-
-    bound = ForwardDeviceIdentity.objects.filter(sync=sync).values_list(
-        "device_id", flat=True
-    )
-    bare = Device.objects.filter(
-        pk__in=bound, primary_ip4__isnull=True, primary_ip6__isnull=True
-    )
-    classified = classify_primary_ip_devices(bare, outcomes)
-    split = outcome_split(classified, outcomes)
-    return split.get("has_an_address_but_none_was_chosen", {}).get(None, 0)
-
-
 @register_model_view(ForwardSync, "scope_reconciliation", path="scope-reconciliation")
 class ForwardSyncScopeReconciliationView(BaseObjectView):
     queryset = ForwardSync.objects.all()
@@ -4588,73 +4168,6 @@ class ForwardSyncScopeReconciliationView(BaseObjectView):
 
     def get_required_permission(self):
         return "forward_netbox.view_forwardsync"
-
-    @staticmethod
-    def _cleanup_items(sync, payload, platform_restorable=0, unmanaged_held=None):
-        """The ordered "what do I do" checklist; see `cleanup_checklist`.
-
-        ``platform_restorable`` is the restorable count of the stored platform
-        restore preview (0 when there is none).
-        """
-        from .utilities.cleanup_checklist import cleanup_items
-        from .utilities.scope_reconciliation import site_relabel_held_by_reason
-        from .utilities.scope_reconciliation import site_relabel_pairs
-
-        if (
-            not payload
-            and not platform_restorable
-            and not (unmanaged_held or {}).get("held_devices")
-        ):
-            return []
-
-        def url(name):
-            return reverse(
-                f"plugins:forward_netbox:forwardsync_{name}", kwargs={"pk": sync.pk}
-            )
-
-        try:
-            relabel = site_relabel_pairs(sync, check_protecting=False)
-        except Exception:  # noqa: BLE001 - the checklist must not sink the page
-            relabel = {}
-        from .utilities.context_ip_copies import context_copies_enabled
-        from .utilities.management_interfaces import management_interfaces_enabled
-        from .utilities.primary_ip import primary_ip_log_facts
-
-        try:
-            summary, _outcomes = primary_ip_log_facts(sync)
-        except Exception:  # noqa: BLE001 - the checklist must not sink the page
-            summary = None
-            _outcomes = None
-        try:
-            unrecorded = _primary_ip_unrecorded_count(sync, _outcomes)
-        except Exception:  # noqa: BLE001 - the checklist must not sink the page
-            unrecorded = 0
-        return cleanup_items(
-            payload,
-            no_primary_ip_unrecorded=unrecorded,
-            shared_primary=(summary or {}).get("shared_with_another_device", 0),
-            context_copies_on=context_copies_enabled(sync),
-            on_no_interface=(summary or {}).get("address_on_no_synced_interface", 0),
-            management_interfaces_on=management_interfaces_enabled(sync),
-            platform_restorable=platform_restorable,
-            unmanaged_held=unmanaged_held,
-            twin_count=len(_stored_device_ids(sync, "unmanaged", UNCLAIMED_TWINS)[0]),
-            relabel={
-                "pair_count": len(relabel.get("pairs") or ()),
-                "held_count": len(relabel.get("held") or ()),
-                "held_by_reason": site_relabel_held_by_reason(relabel),
-            },
-            urls={
-                "same_name_more_than_once": url("unclaimed_twins"),
-                "unmanaged_not_in_forward": url("unclaimed_absent_devices"),
-                "created_by_sync_not_in_forward": url("uncovered_devices"),
-                "out_of_scope_orphans": url("out_of_scope_devices"),
-                "in_forward_not_in_scope": url("uncovered_devices"),
-                "forward_could_not_collect": url("present_backfilled_devices"),
-                "shared_management_address": url("explained"),
-                "generic_endpoints_not_imported": url("uncovered_devices"),
-            },
-        )
 
     def get(self, request, pk):
         # `compute_scope_reconciliation` is deliberately NOT imported here: this
@@ -4667,17 +4180,17 @@ class ForwardSyncScopeReconciliationView(BaseObjectView):
         # NQE `fetch_all` queries — every device and every endpoint — so on any
         # real fabric this exceeded the gateway timeout and returned 504 with
         # the queries still running, while hitting Forward on every page load.
-        report_job = _latest_scope_reconciliation_job(sync)
-        payload, generated_at, report_error = _scope_reconciliation_payload(report_job)
+        report_job = latest_scope_reconciliation_job(sync)
+        payload, generated_at, report_error = scope_reconciliation_payload(report_job)
         from .utilities.scope_reconciliation import BACKFILLED_TAG_SLUG
         from .utilities.scope_reconciliation import UNCOVERED_TAG_SLUG
 
         device_list_url = reverse("dcim:device_list")
         backfilled_tag_url = f"{device_list_url}?tag={BACKFILLED_TAG_SLUG}"
         uncovered_tag_url = f"{device_list_url}?tag={UNCOVERED_TAG_SLUG}"
-        platform_restore = _platform_restore_payload(sync)
-        unmanaged_delete = _unmanaged_delete_payload(sync, with_names=True)
-        cleanup_items = self._cleanup_items(
+        platform_restore = platform_restore_payload(sync)
+        unmanaged_delete = unmanaged_delete_payload(sync, with_names=True)
+        cleanup_items = scope_cleanup_items(
             sync,
             payload,
             platform_restorable=platform_restore["restorable"],
@@ -4720,7 +4233,7 @@ class ForwardSyncScopeReconciliationView(BaseObjectView):
                     kwargs={"pk": sync.pk},
                 ),
                 "unclaimed_twin_count": len(
-                    _stored_device_ids(sync, "unmanaged", UNCLAIMED_TWINS)[0]
+                    stored_device_ids(sync, "unmanaged", UNCLAIMED_TWINS)[0]
                 ),
                 "unclaimed_twins_url": reverse(
                     "plugins:forward_netbox:forwardsync_unclaimed_twins",
@@ -4774,8 +4287,10 @@ class ForwardSyncScopeReconciliationView(BaseObjectView):
 class ForwardSyncTagBackfilledView(BaseObjectView):
     queryset = ForwardSync.objects.all()
 
+    additional_permissions = ("dcim.change_device",)
+
     def get_required_permission(self):
-        return "dcim.change_device"
+        return "forward_netbox.run_forwardsync"
 
     def get(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -4789,12 +4304,12 @@ class ForwardSyncTagBackfilledView(BaseObjectView):
     def post(self, request, pk):
         # Reconciles plugin-maintained scope tags in the standard device list.
         # Runs as a background job (live Forward query + tag writes).
-        from .jobs import DeviceScopeTagReconciliationJob
+        from .ports.web_jobs import enqueue_device_scope_tag_reconciliation
 
         sync = get_object_or_404(self.queryset, pk=pk)
-        job = DeviceScopeTagReconciliationJob.enqueue(
-            instance=sync,
-            user=request.user,
+        job = enqueue_device_scope_tag_reconciliation(
+            sync,
+            request.user,
             name=f"{sync.name} - reconcile device scope tags",
         )
         messages.success(
@@ -4820,8 +4335,10 @@ class ForwardSyncTagBackfilledView(BaseObjectView):
 class ForwardSyncTagDeleteEligibleIpamView(BaseObjectView):
     queryset = ForwardSync.objects.all()
 
+    additional_permissions = ("ipam.change_prefix",)
+
     def get_required_permission(self):
-        return "ipam.change_prefix"
+        return "forward_netbox.run_forwardsync"
 
     def get(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -4833,8 +4350,8 @@ class ForwardSyncTagDeleteEligibleIpamView(BaseObjectView):
         )
 
     def post(self, request, pk):
-        # Tags network-global IPAM (prefixes/VLANs/VRFs) that the latest Forward
-        # fetch no longer reports so an operator can review and delete them by
+        # Tags network-global IPAM (prefixes/VLANs/VRFs) that the complete Forward
+        # result does not report, so an operator can review and delete them by
         # hand. Runs as a background job: it issues live Forward fetches per IPAM
         # model and may tag/untag many objects. Tag-only — never deletes.
         from .utilities.sync_facade import JobAlreadyActive, enqueue_button_job
@@ -4852,8 +4369,9 @@ class ForwardSyncTagDeleteEligibleIpamView(BaseObjectView):
             request,
             _(
                 "Queued job #%(pk)d to tag delete-eligible IPAM. When it finishes, "
-                "filter prefixes/VLANs/VRFs by the forward-delete-eligible tag to "
-                "review and delete them."
+                "check the job data before using the forward-delete-eligible tag: a "
+                "model that was not measured keeps its old tags, so do not delete "
+                "anything in it because of them."
             )
             % {"pk": job.pk},
         )
@@ -4871,8 +4389,10 @@ class ForwardSyncTagBgpNeighbourIpsView(BaseObjectView):
 
     queryset = ForwardSync.objects.all()
 
+    additional_permissions = ("ipam.change_ipaddress",)
+
     def get_required_permission(self):
-        return "ipam.change_ipaddress"
+        return "forward_netbox.run_forwardsync"
 
     def get(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -4910,8 +4430,10 @@ class ForwardSyncTagBgpNeighbourIpsView(BaseObjectView):
 class ForwardSyncPruneStaleHardwareNoticesView(BaseObjectView):
     queryset = ForwardSync.objects.all()
 
+    additional_permissions = ("netbox_dlm.delete_hardwarenotice",)
+
     def get_required_permission(self):
-        return "netbox_dlm.delete_hardwarenotice"
+        return "forward_netbox.run_forwardsync"
 
     def get(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -5009,8 +4531,10 @@ class ForwardSyncPruneUncoveredView(BaseObjectView):
 
     queryset = ForwardSync.objects.all()
 
+    additional_permissions = ("dcim.delete_device",)
+
     def get_required_permission(self):
-        return "dcim.delete_device"
+        return "forward_netbox.run_forwardsync"
 
     def get(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -5067,8 +4591,10 @@ class ForwardSyncPruneOutOfScopeCatalogueView(BaseObjectView):
 
     queryset = ForwardSync.objects.all()
 
+    additional_permissions = ("netbox_routing.delete_prefixlist",)
+
     def get_required_permission(self):
-        return "netbox_routing.delete_prefixlist"
+        return "forward_netbox.run_forwardsync"
 
     def get(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -5114,10 +4640,17 @@ class _StaleDeviceRowsActionView(BaseObjectView):
     queued_message = ""
     anchor = "stale-device-rows"
 
-    def get_required_permission(self):
+    @property
+    def additional_permissions(self):
         from .utilities.sync_facade import button_job_permission
 
-        return button_job_permission(self.kind)
+        permission = button_job_permission(self.kind)
+        if permission == "forward_netbox.run_forwardsync":
+            return ()
+        return (permission,)
+
+    def get_required_permission(self):
+        return "forward_netbox.run_forwardsync"
 
     def _back(self, sync):
         return redirect(
@@ -5287,8 +4820,10 @@ class ForwardSyncMergeSiteRelabelDuplicatesView(BaseObjectView):
 
     queryset = ForwardSync.objects.all()
 
+    additional_permissions = ("dcim.delete_device",)
+
     def get_required_permission(self):
-        return "dcim.delete_device"
+        return "forward_netbox.run_forwardsync"
 
     def get(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -5399,8 +4934,10 @@ class ForwardSyncReleaseForeignDeleteBlockersView(BaseObjectView):
 
     queryset = ForwardSync.objects.all()
 
+    additional_permissions = ("dcim.delete_device",)
+
     def get_required_permission(self):
-        return "dcim.delete_device"
+        return "forward_netbox.run_forwardsync"
 
     def get(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -5490,8 +5027,10 @@ class ForwardSyncPruneUncoveredDeviceView(BaseObjectView):
 
     queryset = ForwardSync.objects.all()
 
+    additional_permissions = ("dcim.delete_device",)
+
     def get_required_permission(self):
-        return "dcim.delete_device"
+        return "forward_netbox.run_forwardsync"
 
     def get(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -5547,8 +5086,10 @@ class ForwardSyncPruneUncoveredDeviceView(BaseObjectView):
 class ForwardSyncPruneOrphansView(BaseObjectView):
     queryset = ForwardSync.objects.all()
 
+    additional_permissions = ("dcim.delete_device",)
+
     def get_required_permission(self):
-        return "dcim.delete_device"
+        return "forward_netbox.run_forwardsync"
 
     def get(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -5590,6 +5131,156 @@ class ForwardSyncPruneOrphansView(BaseObjectView):
             % {"pk": job.pk},
         )
         return redirect(sync.get_absolute_url())
+
+
+@register_model_view(ForwardSync, "site_move", path="site-move")
+class ForwardSyncSiteMoveView(BaseObjectView):
+    """What a site move left behind, and the VLANs that may be removed.
+
+    A GET only reads NetBox, the newest stored scope report and the newest preview job;
+    it never calls Forward. Both buttons only queue a job: the preview job asks Forward
+    for the complete result and stores the exact list; confirming names that preview
+    (one form field, however many VLANs it lists), and the removal job deletes only
+    VLANs it listed, after rechecking each, under the person who confirmed. Every read
+    is of main, whatever branch is selected.
+    """
+
+    queryset = ForwardSync.objects.all()
+    template_name = "forward_netbox/forwardsync_site_move.html"
+
+    def get_required_permission(self):
+        return "forward_netbox.view_forwardsync"
+
+    def _here(self, sync):
+        return reverse(
+            "plugins:forward_netbox:forwardsync_site_move", kwargs={"pk": sync.pk}
+        )
+
+    def _can_remove(self, request):
+        return request.user.has_perm("forward_netbox.run_forwardsync") and (
+            request.user.has_perm("ipam.delete_vlan")
+        )
+
+    def _context(self, request, sync):
+        from netbox_branching.utilities import deactivate_branch
+
+        from .utilities import site_move_leftovers
+        from .utilities.scope_reconciliation import site_move_scope_report
+        from .utilities.sync_facade import BUTTON_JOB_SPECS
+
+        with deactivate_branch():
+            report = site_move_leftovers.build_report(
+                sync, report=site_move_scope_report(sync)
+            )
+            preview = site_move_leftovers.presented_preview(
+                site_move_leftovers.latest_preview(sync), user=request.user
+            )
+            running_preview = site_move_leftovers.latest_job(
+                sync, BUTTON_JOB_SPECS["site_move_preview"][1]
+            )
+            removal = site_move_leftovers.latest_job(
+                sync, BUTTON_JOB_SPECS["site_move_remove_vlans"][1]
+            )
+            # A preview a removal already acted on is shown, marked, and no
+            # longer offered for deletion.
+            preview_used_by = (
+                site_move_leftovers.preview_used_by(sync, preview["job"])
+                if preview is not None
+                else None
+            )
+        if running_preview is not None and running_preview.status not in (
+            "pending",
+            "running",
+        ):
+            running_preview = None
+        return {
+            "object": sync,
+            "report": report,
+            "preview": preview,
+            "preview_used_by": preview_used_by,
+            "running_preview": running_preview,
+            "removal": removal,
+            "can_remove": self._can_remove(request),
+        }
+
+    def get(self, request, pk):
+        sync = get_object_or_404(self.queryset, pk=pk)
+        return render(request, self.template_name, self._context(request, sync))
+
+    def post(self, request, pk):
+        from .utilities import site_move_leftovers
+        from .utilities.sync_facade import enqueue_button_job
+        from .utilities.sync_facade import JobAlreadyActive
+        from .utilities.sync_facade import JobBlockedBySyncRun
+        from .utilities.sync_facade import missing_button_job_permissions
+        from .utilities.sync_facade import sync_write_active
+
+        sync = get_object_or_404(self.queryset, pk=pk)
+        action = request.POST.get("action")
+        kinds = {"preview": "site_move_preview", "confirm": "site_move_remove_vlans"}
+        if action not in kinds:
+            return redirect(self._here(sync))
+        kind = kinds[action]
+        if not self._can_remove(request) or missing_button_job_permissions(
+            request.user, kind
+        ):
+            raise PermissionDenied
+        job_kwargs = None
+        if action == "confirm":
+            try:
+                preview_job_pk = int(request.POST.get("preview_job") or 0)
+            except (TypeError, ValueError):
+                preview_job_pk = 0
+            try:
+                site_move_leftovers.reviewed_preview(sync, preview_job_pk)
+            except site_move_leftovers.RemovalRefused as exc:
+                messages.error(
+                    request,
+                    _(
+                        "Preview the VLANs again first (%(reason)s): the removal "
+                        "deletes only what a current, completed preview listed."
+                    )
+                    % {"reason": exc.reason},
+                )
+                return redirect(self._here(sync))
+            if sync_write_active(sync):
+                messages.warning(
+                    request,
+                    _(
+                        "A sync run or merge of this sync is queued or running; "
+                        "nothing was queued. Try again when it finishes."
+                    ),
+                )
+                return redirect(self._here(sync))
+            job_kwargs = {"preview_job_pk": preview_job_pk}
+        try:
+            job = enqueue_button_job(sync, kind, request.user, job_kwargs=job_kwargs)
+        except JobBlockedBySyncRun:
+            messages.warning(
+                request,
+                _(
+                    "A sync run of this sync is queued or running; nothing was "
+                    "queued. Try again when it finishes."
+                ),
+            )
+            return redirect(self._here(sync))
+        except JobAlreadyActive:
+            messages.warning(
+                request, _("This step is already queued or running for this sync.")
+            )
+            return redirect(self._here(sync))
+        if action == "preview":
+            message = _(
+                "Queued job #%(pk)d to list the VLANs that may be removed. Reload "
+                "this page when it finishes."
+            )
+        else:
+            message = _(
+                "Queued job #%(pk)d to remove the VLANs the preview listed. Each is "
+                "checked again first; the job lists what it deleted and kept."
+            )
+        messages.success(request, message % {"pk": job.pk})
+        return redirect(self._here(sync))
 
 
 @register_model_view(ForwardSync, "audits", path="audits")
@@ -5798,12 +5489,12 @@ class ForwardSyncRefreshModuleReadinessView(BaseObjectView):
         )
 
     def post(self, request, pk):
-        from .jobs import ModuleReadinessJob
+        from .ports.web_jobs import enqueue_module_readiness
 
         sync = get_object_or_404(self.queryset, pk=pk)
-        ModuleReadinessJob.enqueue(
-            instance=sync,
-            user=request.user,
+        enqueue_module_readiness(
+            sync,
+            request.user,
             name=f"{sync.name} - module readiness",
         )
         messages.success(
@@ -5899,7 +5590,7 @@ class ForwardSyncExplainedView(generic.ObjectView):
         from dcim.models import Device
         from django.db.models import Count
 
-        from .models import ForwardDeviceIdentity
+        from .ports.models import ForwardDeviceIdentity
         from .utilities.explained_findings import UNCOVERED_REASONS
         from .utilities.explained_findings import uncovered_devices
         from .utilities.primary_ip import primary_ip_from_management_ip_enabled
@@ -6074,7 +5765,7 @@ class ForwardSyncTypesView(generic.ObjectView):
         from .utilities.explained_findings import TYPE_GROUPS
         from .utilities.explained_findings import TYPE_KINDS
         from .utilities.explained_findings import type_group_text
-        from .utilities.sync_created_types import sync_created_types
+        from .ports.created_types import sync_created_types
 
         key = request.GET.get("kind", "")
         kind, _sep, group = key.partition("_")
@@ -6197,8 +5888,10 @@ class ForwardSyncQueryDriftView(BaseObjectView):
 class ForwardSyncResolveQueryIDsView(BaseObjectView):
     queryset = ForwardSync.objects.all()
 
+    additional_permissions = ("forward_netbox.change_forwardnqemap",)
+
     def get_required_permission(self):
-        return "forward_netbox.change_forwardnqemap"
+        return "forward_netbox.run_forwardsync"
 
     def post(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -6207,8 +5900,10 @@ class ForwardSyncResolveQueryIDsView(BaseObjectView):
             for query_map in sync.get_maps()
             if sync.is_model_enabled(query_map.model_string)
         ]
-        queryset = ForwardNQEMap.objects.filter(pk__in=map_ids).select_related(
-            "netbox_model"
+        queryset = (
+            ForwardNQEMap.objects.restrict(request.user, "change")
+            .filter(pk__in=map_ids)
+            .select_related("netbox_model")
         )
         try:
             results = resolve_nqe_map_query_ids(
@@ -6266,8 +5961,10 @@ class ForwardSyncPublishBundledQueriesView(BaseObjectView):
     queryset = ForwardSync.objects.all()
     default_directory = "/forward_netbox_validation/"
 
+    additional_permissions = ("forward_netbox.change_forwardnqemap",)
+
     def get_required_permission(self):
-        return "forward_netbox.change_forwardnqemap"
+        return "forward_netbox.run_forwardsync"
 
     def post(self, request, pk):
         sync = get_object_or_404(self.queryset, pk=pk)
@@ -6296,8 +5993,10 @@ class ForwardSyncPublishBundledQueriesView(BaseObjectView):
             for query_map in sync.get_maps()
             if sync.is_model_enabled(query_map.model_string)
         ]
-        queryset = ForwardNQEMap.objects.filter(pk__in=maps).select_related(
-            "netbox_model"
+        queryset = (
+            ForwardNQEMap.objects.restrict(request.user, "change")
+            .filter(pk__in=maps)
+            .select_related("netbox_model")
         )
         try:
             results = publish_builtin_nqe_map_queries(
@@ -6436,14 +6135,15 @@ class ForwardSyncDeleteView(generic.ObjectDeleteView):
         form = DeleteForm(instance=obj, initial=request.GET)
         try:
             dependent_objects = self._get_dependent_objects(obj)
-        except ProtectedError as exc:
-            return self._handle_protected_objects(
-                obj, exc.protected_objects, request, exc
-            )
-        except RestrictedError as exc:
-            return self._handle_protected_objects(
-                obj, exc.restricted_objects, request, exc
-            )
+        except (ProtectedError, RestrictedError) as exc:
+            # NetBox 4.7 passes the protected rows as a second argument.
+            handler = self._handle_protected_objects
+            if "protected_objects" in inspect.signature(handler).parameters:
+                rows = getattr(exc, "protected_objects", None)
+                if rows is None:
+                    rows = exc.restricted_objects
+                return handler(obj, rows, request, exc)
+            return handler(obj, request, exc)
         try:
             tag_impact = sync_delete_tag_impact(obj)
         except Exception:  # noqa: BLE001 - never block the page on the preview
@@ -6491,7 +6191,7 @@ class ForwardIngestionTabView(generic.ObjectChildrenView):
     queryset = ForwardSync.objects.all()
     child_model = ForwardIngestion
     table = ForwardIngestionTable
-    filterset = ForwardIngestionFilterSet
+    filterset = None
     tab = ViewTab(
         label=_("Ingestions"),
         badge=lambda obj: ForwardIngestion.objects.filter(sync=obj).count(),
@@ -6499,13 +6199,16 @@ class ForwardIngestionTabView(generic.ObjectChildrenView):
     )
 
     def get_children(self, request, parent):
-        return annotate_statistics(ForwardIngestion.objects.filter(sync=parent))
+        return annotate_statistics(
+            ForwardIngestion.objects.restrict(request.user, "view").filter(sync=parent)
+        )
 
 
 @register_model_view(ForwardIngestion, "list", path="", detail=False)
 class ForwardIngestionListView(generic.ObjectListView):
     queryset = annotate_statistics(ForwardIngestion.objects.all())
-    filterset = ForwardIngestionFilterSet
+    filterset = None
+    filterset_form = ForwardIngestionFilterForm
     table = ForwardIngestionTable
     # BulkDelete so a backlog of ingestion records can actually be cleared;
     # there is still no edit view, since an ingestion is a record of what a sync
@@ -6598,6 +6301,7 @@ class ForwardIngestionProgressView(BaseObjectView):
 @register_model_view(ForwardIngestion)
 class ForwardIngestionView(generic.ObjectView):
     queryset = annotate_statistics(ForwardIngestion.objects)
+    layout = INGESTION_LAYOUT
     template_name = "forward_netbox/forwardingestion.html"
 
     def get_extra_context(self, request, instance):
@@ -6621,6 +6325,15 @@ class ForwardIngestionView(generic.ObjectView):
             "plugins:forward_netbox:forwardingestion_export_logs",
             kwargs={"pk": instance.pk},
         )
+        # The opt-in VMware sync's counts for this run; empty when it was off.
+        # The support bundle carries the same figures under the same labels.
+        data["vmware_figures"] = vmware_figures(
+            (instance.snapshot_info or {}).get("vmware")
+        )
+        # The opt-in Kubernetes sync's counts and sentences for this run.
+        kubernetes = (instance.snapshot_info or {}).get("kubernetes")
+        data["kubernetes_figures"] = kubernetes_figures(kubernetes)
+        data["kubernetes_messages"] = kubernetes_card_messages(kubernetes)
         return data
 
 
@@ -6754,7 +6467,7 @@ class ForwardIngestionChangesDiffView(BaseObjectView):
             )
 
         change = get_object_or_404(
-            ChangeDiff,
+            ChangeDiff.objects.restrict(request.user, "view"),
             pk=change_id,
             branch_id=ingestion.branch_id,
         )
@@ -6788,7 +6501,10 @@ class ForwardIngestionChangesView(generic.ObjectChildrenView):
     queryset = ForwardIngestion.objects.all()
     child_model = ChangeDiff
     table = ForwardIngestionChangesTable
-    filterset = ForwardIngestionChangeFilterSet
+    filterset = None
+    # The two filter sets `get` chooses between; the composition root sets them.
+    change_filterset = None
+    object_change_filterset = None
     actions = ()
     template_name = "generic/object_children.html"
     tab = ViewTab(
@@ -6806,17 +6522,19 @@ class ForwardIngestionChangesView(generic.ObjectChildrenView):
         if parent.branch_id:
             self.child_model = ChangeDiff
             self.table = ForwardIngestionChangesTable
-            self.filterset = ForwardIngestionChangeFilterSet
+            self.filterset = self.change_filterset
         else:
             self.child_model = ObjectChange
             self.table = ForwardIngestionObjectChangesTable
-            self.filterset = ForwardIngestionObjectChangeFilterSet
+            self.filterset = self.object_change_filterset
         return super().get(request, *args, **kwargs)
 
     def get_children(self, request, parent):
         if parent.branch_id:
-            return ChangeDiff.objects.filter(branch=parent.branch)
-        return object_changes_for_ingestion(parent)
+            return ChangeDiff.objects.restrict(request.user, "view").filter(
+                branch=parent.branch
+            )
+        return object_changes_for_ingestion(parent).restrict(request.user, "view")
 
 
 @register_model_view(ForwardIngestion, "issues")
@@ -6825,7 +6543,7 @@ class ForwardIngestionIssuesView(generic.ObjectChildrenView):
     child_model = ForwardIngestionIssue
     table = ForwardIngestionIssueTable
     template_name = "generic/object_children.html"
-    filterset = ForwardIngestionIssueFilterSet
+    filterset = None
     # The blocking filter is most useful here, on the ingestion whose baseline
     # is being held back, so the tab gets the same filter form as the list.
     filterset_form = ForwardIngestionIssueFilterForm
@@ -6836,7 +6554,9 @@ class ForwardIngestionIssuesView(generic.ObjectChildrenView):
     )
 
     def get_children(self, request, parent):
-        return ForwardIngestionIssue.objects.filter(ingestion=parent)
+        return ForwardIngestionIssue.objects.restrict(request.user, "view").filter(
+            ingestion=parent
+        )
 
 
 def _ingestion_delete_refusal(ingestion) -> str:
@@ -6901,7 +6621,7 @@ def _ingestion_holds_live_baseline(ingestion) -> bool:
     Fails closed: an unprovable answer refuses rather than offering a delete the
     receiver would abort.
     """
-    from .models import ForwardContributorBaseline
+    from .ports.models import ForwardContributorBaseline
 
     if not ingestion.pk:
         return False
@@ -7051,7 +6771,7 @@ class ForwardIngestionIssueListView(generic.ObjectListView):
     """
 
     queryset = ForwardIngestionIssue.objects.all()
-    filterset = ForwardIngestionIssueFilterSet
+    filterset = None
     filterset_form = ForwardIngestionIssueFilterForm
     table = ForwardIngestionIssueTable
     # Read-only diagnostic evidence: written by a sync, never hand-edited.
@@ -7068,6 +6788,7 @@ class ForwardIngestionIssueView(generic.ObjectView):
     """
 
     queryset = ForwardIngestionIssue.objects.all()
+    layout = INGESTION_ISSUE_LAYOUT
     template_name = "forward_netbox/forwardingestionissue.html"
 
     def get_extra_context(self, request, instance):
@@ -7087,7 +6808,8 @@ class ForwardIngestionIssueView(generic.ObjectView):
 @register_model_view(ForwardDeviceAnalysis, "list", path="", detail=False)
 class ForwardDeviceAnalysisListView(generic.ObjectListView):
     queryset = ForwardDeviceAnalysis.objects.all()
-    filterset = ForwardDeviceAnalysisFilterSet
+    filterset = None
+    filterset_form = ForwardDeviceAnalysisFilterForm
     table = ForwardDeviceAnalysisTable
     # Read-only overlay: refreshed by the device-analysis job, not hand-edited.
     actions = (BulkExport, BulkDelete)
@@ -7096,6 +6818,7 @@ class ForwardDeviceAnalysisListView(generic.ObjectListView):
 @register_model_view(ForwardDeviceAnalysis)
 class ForwardDeviceAnalysisView(generic.ObjectView):
     queryset = ForwardDeviceAnalysis.objects.all()
+    layout = DEVICE_ANALYSIS_LAYOUT
 
 
 @register_model_view(ForwardDeviceAnalysis, "delete")
@@ -7112,9 +6835,16 @@ class ForwardDeviceAnalysisBulkDeleteView(generic.BulkDeleteView):
 @register_model_view(ForwardDriftPolicy, "list", path="", detail=False)
 class ForwardDriftPolicyListView(generic.ObjectListView):
     queryset = ForwardDriftPolicy.objects.all()
-    filterset = ForwardDriftPolicyFilterSet
+    filterset = None
+    filterset_form = ForwardDriftPolicyFilterForm
     table = ForwardDriftPolicyTable
-    actions = (AddObject, BulkExport, BulkEdit, BulkRename, BulkDelete)
+    actions = (AddObject, BulkImport, BulkExport, BulkEdit, BulkRename, BulkDelete)
+
+
+@register_model_view(ForwardDriftPolicy, "bulk_import", path="import", detail=False)
+class ForwardDriftPolicyBulkImportView(generic.BulkImportView):
+    queryset = ForwardDriftPolicy.objects.all()
+    model_form = ForwardDriftPolicyImportForm
 
 
 @register_model_view(ForwardDriftPolicy, "add", detail=False)
@@ -7127,6 +6857,7 @@ class ForwardDriftPolicyEditView(generic.ObjectEditView):
 @register_model_view(ForwardDriftPolicy)
 class ForwardDriftPolicyView(generic.ObjectView):
     queryset = ForwardDriftPolicy.objects.all()
+    layout = DRIFT_POLICY_LAYOUT
     template_name = "forward_netbox/forwarddriftpolicy.html"
 
 
@@ -7156,7 +6887,8 @@ class ForwardDriftPolicyBulkDeleteView(generic.BulkDeleteView):
 @register_model_view(ForwardValidationRun, "list", path="", detail=False)
 class ForwardValidationRunListView(generic.ObjectListView):
     queryset = ForwardValidationRun.objects.select_related("sync", "policy")
-    filterset = ForwardValidationRunFilterSet
+    filterset = None
+    filterset_form = ForwardValidationRunFilterForm
     table = ForwardValidationRunTable
     actions = (BulkExport, BulkDelete)
 
@@ -7164,6 +6896,7 @@ class ForwardValidationRunListView(generic.ObjectListView):
 @register_model_view(ForwardValidationRun)
 class ForwardValidationRunView(generic.ObjectView):
     queryset = ForwardValidationRun.objects.select_related("sync", "policy", "job")
+    layout = VALIDATION_RUN_LAYOUT
     template_name = "forward_netbox/forwardvalidationrun.html"
 
 
@@ -7259,7 +6992,9 @@ if django_apps.is_installed("netbox_dlm"):
         )
 
         def get_extra_context(self, request, instance):
-            vulnerabilities = list(_device_vulnerabilities(instance))
+            vulnerabilities = list(
+                _device_vulnerabilities(instance).restrict(request.user, "view")
+            )
             order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
             vulnerabilities.sort(
                 key=lambda v: (
@@ -7308,6 +7043,8 @@ def _capabilities_panel(source):
 @register_model_view(ForwardChange, "list", path="", detail=False)
 class ForwardChangeListView(generic.ObjectListView):
     queryset = ForwardChange.objects.all()
+    filterset = None
+    filterset_form = ForwardChangeFilterForm
     table = ForwardChangeTable
     actions = (AddObject, BulkExport, BulkDelete)
 
@@ -7325,8 +7062,8 @@ def _proposal_rows(change):
     The commands are for the editor on this page only; they are not put in any
     message, journal entry, bundle or log.
     """
-    from .change_control.predict import proposal_entries
-    from .change_control.workspace import workspace_device_names
+    from .ports.change_workflow import proposal_entries
+    from .ports.change_control import workspace_device_names
 
     entries = proposal_entries(change)
     names = workspace_device_names(change)
@@ -7345,8 +7082,8 @@ def _visible_proposal_rows(request, change):
     opt-in the editor shows only if commands are already stored, so they can be
     cleared.
     """
-    from .change_control.predict import predict_enabled
-    from .change_control.predict import proposal_entries
+    from .ports.change_workflow import predict_enabled
+    from .ports.change_workflow import proposal_entries
 
     allowed = (
         ForwardChange.objects.restrict(request.user, "change")
@@ -7363,6 +7100,7 @@ def _visible_proposal_rows(request, change):
 @register_model_view(ForwardChange)
 class ForwardChangeView(generic.ObjectView):
     queryset = ForwardChange.objects.all()
+    layout = CHANGE_LAYOUT
     template_name = "forward_netbox/forwardchange.html"
 
     def get_extra_context(self, request, instance):
@@ -7373,13 +7111,13 @@ class ForwardChangeView(generic.ObjectView):
         not. A reader must be able to tell which is which, because an advisory
         panel that looks like evidence is how a prediction becomes a decision.
         """
-        from .change_control.evidence import criterion_outcomes
-        from .change_control.predict import predict_enabled
-        from .change_control.predict import prediction_is_stale
-        from .change_control.predict import PredictOutcome
-        from .change_control.predict import PREDICTABLE_STATES
-        from .change_control.predict import PROPOSAL_STATES
-        from .change_control.predict import render_predict_panel
+        from .ports.change_values import criterion_outcomes
+        from .ports.change_workflow import predict_enabled
+        from .ports.change_workflow import prediction_is_stale
+        from .ports.change_workflow import PredictOutcome
+        from .ports.change_workflow import PREDICTABLE_STATES
+        from .ports.change_workflow import PROPOSAL_STATES
+        from .ports.change_workflow import render_predict_panel
         from .change_control.state_machine import check_transition
         from .change_control.state_machine import manual_transitions
         from .change_control.validation import validation_blockers
@@ -7465,8 +7203,16 @@ class ForwardChangeBulkDeleteView(generic.BulkDeleteView):
 @register_model_view(ForwardChangePolicy, "list", path="", detail=False)
 class ForwardChangePolicyListView(generic.ObjectListView):
     queryset = ForwardChangePolicy.objects.all()
+    filterset = None
+    filterset_form = ForwardChangePolicyFilterForm
     table = ForwardChangePolicyTable
-    actions = (AddObject, BulkExport, BulkEdit, BulkDelete)
+    actions = (AddObject, BulkImport, BulkExport, BulkEdit, BulkDelete)
+
+
+@register_model_view(ForwardChangePolicy, "bulk_import", path="import", detail=False)
+class ForwardChangePolicyBulkImportView(generic.BulkImportView):
+    queryset = ForwardChangePolicy.objects.all()
+    model_form = ForwardChangePolicyImportForm
 
 
 @register_model_view(ForwardChangePolicy, "add", detail=False)
@@ -7479,6 +7225,7 @@ class ForwardChangePolicyEditView(generic.ObjectEditView):
 @register_model_view(ForwardChangePolicy)
 class ForwardChangePolicyView(generic.ObjectView):
     queryset = ForwardChangePolicy.objects.all()
+    layout = CHANGE_POLICY_LAYOUT
     template_name = "forward_netbox/forwardchangepolicy.html"
 
     def get_extra_context(self, request, instance):
@@ -7659,7 +7406,7 @@ class ForwardChangeReplyDeleteView(_ForwardChangeCommentView):
 
     def act(self, request, change, reply_pk):
         from .change_control.comments import delete_reply
-        from .models import ForwardChangeCommentReply
+        from .ports.models import ForwardChangeCommentReply
 
         reply = get_object_or_404(
             ForwardChangeCommentReply, pk=reply_pk, comment__change=change
@@ -7720,7 +7467,7 @@ class ForwardChangeWorkspaceCreateView(_ForwardChangeForwardActionView):
     success_message = _("Forward workspace created.")
 
     def run(self, request, change):
-        from .change_control.workspace import create_workspace
+        from .ports.change_workflow import create_workspace
 
         return create_workspace(change, request.user)
 
@@ -7730,7 +7477,7 @@ class ForwardChangeWorkspaceAdoptView(_ForwardChangeForwardActionView):
     success_message = _("Forward workspace adopted.")
 
     def run(self, request, change):
-        from .change_control.workspace import adopt_workspace
+        from .ports.change_workflow import adopt_workspace
 
         return adopt_workspace(change, request.POST.get("network_id"), request.user)
 
@@ -7740,7 +7487,7 @@ class ForwardChangeWorkspaceRefreshView(_ForwardChangeForwardActionView):
     success_message = _("Snapshots refreshed from Forward.")
 
     def run(self, request, change):
-        from .change_control.workspace import refresh_snapshots
+        from .ports.forward_workspace import refresh_snapshots
 
         return refresh_snapshots(change)
 
@@ -7757,9 +7504,9 @@ class ForwardChangeWorkspaceCollectView(_ForwardChangeForwardActionView):
     show_outcome_message = True
 
     def get(self, request, pk, **kwargs):
-        from .change_control.workspace import COLLECTABLE_STATES
-        from .change_control.workspace import COLLECTION_WARNING
-        from .change_control.workspace import collection_access
+        from .ports.change_workflow import COLLECTABLE_STATES
+        from .ports.change_workflow import COLLECTION_WARNING
+        from .ports.change_workflow import collection_access
 
         if not request.user.has_perm(self.action_permission):
             raise PermissionDenied
@@ -7787,7 +7534,7 @@ class ForwardChangeWorkspaceCollectView(_ForwardChangeForwardActionView):
         )
 
     def run(self, request, change):
-        from .change_control.workspace import collect_snapshot
+        from .ports.change_workflow import collect_snapshot
 
         return collect_snapshot(
             change, request.user, confirmed=request.POST.get("confirm") == "on"
@@ -7807,7 +7554,7 @@ class ForwardChangeProposalSaveView(_ForwardChangeForwardActionView):
     success_message = _("Proposal saved.")
 
     def run(self, request, change):
-        from .change_control.predict import save_proposal
+        from .ports.change_workflow import save_proposal
 
         bodies = {}
         for key, target in request.POST.items():
@@ -7830,9 +7577,9 @@ class ForwardChangePredictView(_ForwardChangeForwardActionView):
     show_outcome_message = True
 
     def get(self, request, pk, **kwargs):
-        from .change_control.predict import PREDICTABLE_STATES
-        from .change_control.predict import proposal_entries
-        from .change_control.predict import SCOPE_NOTE
+        from .ports.change_workflow import PREDICTABLE_STATES
+        from .ports.change_workflow import proposal_entries
+        from .ports.change_workflow import SCOPE_NOTE
 
         if not request.user.has_perm(self.action_permission):
             raise PermissionDenied
@@ -7859,7 +7606,7 @@ class ForwardChangePredictView(_ForwardChangeForwardActionView):
         )
 
     def run(self, request, change):
-        from .change_control.predict import start_prediction
+        from .ports.change_workflow import start_prediction
 
         return start_prediction(
             change, request.user, confirmed=request.POST.get("confirm") == "on"
@@ -7872,7 +7619,7 @@ class ForwardChangePredictRefreshView(_ForwardChangeForwardActionView):
     show_outcome_message = True
 
     def run(self, request, change):
-        from .change_control.predict import refresh_prediction
+        from .ports.change_workflow import refresh_prediction
 
         return refresh_prediction(change, request.user)
 
@@ -7883,7 +7630,7 @@ class ForwardChangeBaselineEvidenceView(_ForwardChangeForwardActionView):
     show_outcome_message = True
 
     def run(self, request, change):
-        from .change_control.choices import ForwardEvidencePhaseChoices
+        from .ports.change_values import ForwardEvidencePhaseChoices
         from .change_control.runner import record_evidence
 
         return record_evidence(change, ForwardEvidencePhaseChoices.BEFORE)
@@ -8070,8 +7817,18 @@ class ForwardChangeValidateView(_ForwardChangeForwardActionView):
 @register_model_view(ForwardChangeValidationPolicy, "list", path="", detail=False)
 class ForwardChangeValidationPolicyListView(generic.ObjectListView):
     queryset = ForwardChangeValidationPolicy.objects.all()
+    filterset = None
+    filterset_form = ForwardChangeValidationPolicyFilterForm
     table = ForwardChangeValidationPolicyTable
-    actions = (AddObject, BulkExport, BulkDelete)
+    actions = (AddObject, BulkImport, BulkExport, BulkDelete)
+
+
+@register_model_view(
+    ForwardChangeValidationPolicy, "bulk_import", path="import", detail=False
+)
+class ForwardChangeValidationPolicyBulkImportView(generic.BulkImportView):
+    queryset = ForwardChangeValidationPolicy.objects.all()
+    model_form = ForwardChangeValidationPolicyImportForm
 
 
 @register_model_view(ForwardChangeValidationPolicy, "add", detail=False)
@@ -8084,6 +7841,7 @@ class ForwardChangeValidationPolicyEditView(generic.ObjectEditView):
 @register_model_view(ForwardChangeValidationPolicy)
 class ForwardChangeValidationPolicyView(generic.ObjectView):
     queryset = ForwardChangeValidationPolicy.objects.all()
+    layout = VALIDATION_POLICY_LAYOUT
     template_name = "forward_netbox/forwardchangevalidationpolicy.html"
 
     def get_extra_context(self, request, instance):
@@ -8128,6 +7886,8 @@ class ForwardChangeValidationRuleDeleteView(generic.ObjectDeleteView):
 @register_model_view(ForwardChangeValidationRun, "list", path="", detail=False)
 class ForwardChangeValidationRunListView(generic.ObjectListView):
     queryset = ForwardChangeValidationRun.objects.select_related("change", "policy")
+    filterset = None
+    filterset_form = ForwardChangeValidationRunFilterForm
     table = ForwardChangeValidationRunTable
     actions = (BulkExport,)
 
@@ -8137,6 +7897,7 @@ class ForwardChangeValidationRunView(generic.ObjectView):
     queryset = ForwardChangeValidationRun.objects.select_related(
         "change", "policy", "started_by"
     )
+    layout = CHANGE_VALIDATION_RUN_LAYOUT
     template_name = "forward_netbox/forwardchangevalidationrun.html"
 
     def get_extra_context(self, request, instance):
@@ -8209,3 +7970,64 @@ class ForwardChangeValidationPacksView(BaseObjectView):
             return redirect(request.path)
         messages.success(request, _("Installed the policy; edit it to fit."))
         return redirect(policy.get_absolute_url())
+
+
+# Where a finished job's result is shown (NetBox 4.8 job result URLs). Only a job whose
+# stored result has a page of its own is linked there. Anything unfinished, failed or
+# skipped keeps NetBox's job page, which holds the log and error.
+
+# Job name suffix -> (ForwardSync view, extra URL arguments). A button job is named
+# "<sync> - <suffix>"; a standing schedule is named by the suffix alone.
+SYNC_REPORT_PAGES = {
+    "scope reconciliation": ("scope_reconciliation",),
+    "dependency preview": ("dependency_preview",),
+    "module readiness": ("module_readiness",),
+    "audit primary IP resolution": ("audit_report", "primary_ip"),
+    "audit stale global IPAM": ("audit_report", "global_ipam"),
+    "audit stale hardware notices": ("audit_report", "stale_hardware_notices"),
+    "audit apply identity": ("audit_report", "apply_identity"),
+    "audit APIC CIMC readiness": ("audit_report", "apic_cimc_readiness"),
+    "audit fast-baseline eligibility": ("audit_report", "fast_baseline_preflight"),
+}
+
+
+def _result(job):
+    """The job's stored result, or None when there is nothing to show."""
+    if job.status != JobStatusChoices.STATUS_COMPLETED:
+        return None
+    data = job.data if isinstance(job.data, dict) else {}
+    return None if data.get("skipped") else data
+
+
+def sync_job_url(job):
+    data = _result(job)
+    if data is None:
+        return None
+    suffix = job.name.rsplit(" - ", 1)[-1]
+    if suffix == "validation" and data.get("validation_run_id"):
+        return reverse(
+            "plugins:forward_netbox:forwardvalidationrun",
+            args=[data["validation_run_id"]],
+        )
+    page = SYNC_REPORT_PAGES.get(suffix)
+    if page is None:
+        return None
+    view, *args = page
+    return reverse(
+        f"plugins:forward_netbox:forwardsync_{view}", args=[job.object_id, *args]
+    )
+
+
+def ingestion_job_url(job):
+    if _result(job) is None:
+        return None
+    return reverse("plugins:forward_netbox:forwardingestion", args=[job.object_id])
+
+
+def register_job_result_urls():
+    try:
+        from core.utils import register_job_result_url
+    except ImportError:  # NetBox 4.7 has no job result URLs.
+        return
+    register_job_result_url("forward_netbox.forwardsync")(sync_job_url)
+    register_job_result_url("forward_netbox.forwardingestion")(ingestion_job_url)

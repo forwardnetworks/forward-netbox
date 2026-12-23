@@ -3,6 +3,8 @@
  * @description NetBox cable rows derived from Forward resolved interface links.
  */
 
+import "netbox_utilities";
+
 @query
 f(forward_netbox_shard_keys: List<String>) =
 foreach device in network.devices
@@ -31,8 +33,18 @@ let remote_interface_type = max(
 )
 where isPresent(remote_interface_type)
 where remote_interface_type != IfaceType.IF_AGGREGATE
+// A cable is flagged when EITHER end is a pod or a pod link, so the rows emitted from
+// its two ends agree and `select distinct` merges them.
+let remote_end_is_pod = any(
+  foreach remote_device in network.devices
+  where remote_device.name == link.deviceName
+  foreach remote_interface in remote_device.interfaces
+  where remote_interface.name == link.ifaceName
+  select isKubernetesPod(remote_device) || isKubernetesPodLink(remote_device, remote_interface)
+)
 where device.name != link.deviceName || interface.name != link.ifaceName
 select distinct {
+  kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface) || remote_end_is_pod,
   device: if device.name < link.deviceName || (device.name == link.deviceName && interface.name < link.ifaceName)
     then device.name else link.deviceName,
   interface: if device.name < link.deviceName || (device.name == link.deviceName && interface.name < link.ifaceName)

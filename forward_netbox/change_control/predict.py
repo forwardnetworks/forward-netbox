@@ -13,57 +13,24 @@
 import hashlib
 import hmac
 import logging
-from dataclasses import dataclass
 from types import SimpleNamespace
 
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from .actions import _journal
-from .choices import ForwardChangeStateChoices as State
-from .workspace import _open_api
-from .workspace import _refuse
-from .workspace import workspace_device_names
-from .workspace import WorkspaceOutcome
+from ..ports.change_control import ForwardChangeStateChoices as State
+from ..ports.change_control import journal as _journal
+from ..ports.change_control import refuse as _refuse
+from ..ports.change_control import workspace_device_names
+from ..ports.change_control import WorkspaceOutcome
+from ..ports.change_workflow import PREDICTABLE_STATES
+from ..ports.change_workflow import PredictOutcome
+from ..ports.change_workflow import PROPOSAL_STATES
+from ..ports.change_workflow import SCOPE_NOTE
+from ..ports.forward_workspace import open_api as _open_api
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class PredictOutcome:
-    """What a prediction attempt produced. Never an exception at the caller.
-
-    `status` is one of:
-      unavailable  - not live, or this licence does not include it
-      unsupported  - live, but it cannot answer THIS question yet
-      answered     - a real prediction
-      pending      - Forward is processing the predicted snapshot
-      failed       - Forward ended without a prediction
-
-    The two non-answers are distinct on purpose. "We could not ask" and "we
-    asked and it could not say" mean different things to someone deciding
-    whether to approve, and collapsing them into one greyed-out panel is how a
-    reader concludes the change was checked when it was not.
-    """
-
-    status: str
-    reason: str = ""
-    predicted_snapshot_id: str = ""
-    criteria: tuple = ()
-    pre_verdict: str = ""
-
-    UNAVAILABLE = "unavailable"
-    UNSUPPORTED = "unsupported"
-    ANSWERED = "answered"
-    # Asked, and Forward is still working / ended without an answer. Neither is
-    # an answer, and neither may read as "the change was checked".
-    PENDING = "pending"
-    FAILED = "failed"
-
-    @property
-    def is_answer(self) -> bool:
-        return self.status == self.ANSWERED
 
 
 def predict_change(
@@ -136,7 +103,7 @@ def predict_change(
 
 def _known_capabilities(source):
     """What the last capability probe found for the source, if anyone asked."""
-    from .capabilities import cached_capabilities
+    from ..ports.change_control import cached_capabilities
 
     try:
         return cached_capabilities(source)
@@ -154,14 +121,6 @@ def predict_enabled(source) -> bool:
     """
     parameters = getattr(source, "parameters", None) or {}
     return bool(parameters.get("enable_predict", False))
-
-
-SCOPE_NOTE = (
-    "The prediction covers the devices in this change's Forward workspace, on the "
-    "workspace's baseline snapshot, and nothing else in the network. Predict is "
-    "licensed separately by Forward and does not model every protocol. It is "
-    "advisory: approval, closing and the verdict never read it."
-)
 
 
 def render_predict_panel(outcome: PredictOutcome, *, stale: bool = False) -> dict:
@@ -212,12 +171,6 @@ def render_predict_panel(outcome: PredictOutcome, *, stale: bool = False) -> dic
 # its predicted snapshots against Forward's retention for good, so every path that
 # creates one either records it or deletes it.
 
-# A proposal is edited while the change is unapproved.
-PROPOSAL_STATES = frozenset(
-    {State.DRAFT, State.SCOPED, State.BASELINED, State.STAGED, State.PREDICTED}
-)
-# A prediction needs the workspace baseline, so it cannot be asked before it.
-PREDICTABLE_STATES = frozenset({State.BASELINED, State.STAGED, State.PREDICTED})
 # Forward ends a prediction in one of these states when it cannot produce one.
 FAILED_SNAPSHOT_STATES = frozenset(
     {"FAILED", "CANCELED", "TIMED_OUT", "RESTORE_FAILED"}
@@ -232,7 +185,7 @@ PREDICT_NOTE = "Predicted from NetBox change control"
 
 def proposal_entries(change):
     """`{forward device name: commands}` for the change's CLI entries."""
-    from ..models import ForwardChangeProposal
+    from ..ports.change_models import ForwardChangeProposal
 
     return {
         row.target: row.body
@@ -270,8 +223,8 @@ def save_proposal(change, user, bodies):
     prediction stages by Forward's own device name, so an entry for any other name
     could never be predicted and would sit there looking like it was.
     """
-    from ..models import ForwardChange
-    from ..models import ForwardChangeProposal
+    from ..ports.change_models import ForwardChange
+    from ..ports.change_models import ForwardChangeProposal
 
     with transaction.atomic():
         locked = ForwardChange.objects.select_for_update().get(pk=change.pk)
@@ -478,7 +431,7 @@ def start_prediction(change, user, *, confirmed=False, api=None):
     network), so it needs the operator's confirmation every time. It does not
     wait: the predicted snapshot is picked up by `refresh_prediction`.
     """
-    from ..models import ForwardChange
+    from ..ports.change_models import ForwardChange
 
     if not confirmed:
         return _refuse(

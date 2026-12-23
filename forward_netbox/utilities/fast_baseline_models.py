@@ -13,6 +13,7 @@ from itertools import chain
 
 from core.models import ObjectType
 from django.db import transaction
+from ..ports.tenancy import tenant_scope
 
 _BATCH_SIZE = 5_000
 FAST_BASELINE_SET_BASED_MODELS = frozenset(
@@ -121,7 +122,7 @@ def bulk_load_interfaces(runner, rows):
     if len(identities) != len(set(identities)):
         return False
 
-    from .apply_engine_bulk import bulk_orm_apply_interface
+    from ..ports.bulk_apply import bulk_orm_apply_interface
 
     return bulk_orm_apply_interface(runner, rows)
 
@@ -176,7 +177,7 @@ def bulk_load_ip_addresses(runner, rows):
     except ValueError:
         return False
 
-    from .apply_engine_bulk import bulk_orm_apply_ipaddress
+    from ..ports.bulk_apply import bulk_orm_apply_ipaddress
 
     return bulk_orm_apply_ipaddress(runner, rows)
 
@@ -190,7 +191,7 @@ def bulk_load_prefixes(runner, rows):
     if len(identities) != len(set(identities)):
         return False
 
-    from .apply_engine_bulk import bulk_orm_apply_simple_models
+    from ..ports.bulk_apply import bulk_orm_apply_simple_models
 
     return bulk_orm_apply_simple_models(runner, "ipam.prefix", rows)
 
@@ -453,6 +454,10 @@ def bulk_load_cables(runner, rows):
     interface_type = ObjectType.objects.get_for_model(Interface)
     with transaction.atomic():
         cables = [Cable(status=row["status"]) for row in rows]
+        rules = tenant_scope.get()
+        scope = rules.scope_of(runner)
+        for cable in cables:
+            rules.stamp(scope, cable)
         _bulk_create(Cable, cables)
 
         terminations = []
@@ -514,9 +519,15 @@ def _dlm_contract(rows):
 
 def fast_baseline_workload_contract(sync, workloads):
     """Prove every specialized row shape before the first target mutation."""
+    from .kubernetes_pod_rows import is_kubernetes_pod_row
+
+    # Pod rows are skipped before the direct loaders run (branch_lifecycle), so the
+    # contract proves only the rows that will be applied.
     rows_by_model = defaultdict(list)
     for workload in workloads:
-        rows_by_model[str(workload.model_string)].extend(workload.upsert_rows)
+        rows_by_model[str(workload.model_string)].extend(
+            row for row in workload.upsert_rows if not is_kubernetes_pod_row(row)
+        )
 
     adapter_valid, adapter_context = _adapter_workload_contract(rows_by_model)
     if not adapter_valid:
@@ -644,7 +655,7 @@ def _routing_af(value):
 
 def _adapter_workload_contract(rows_by_model):
     """Prove relationship adapters can resolve every first-load dependency."""
-    from .sync_routing_impl import routing_interface_lookup_candidates
+    from ..ports.routing_writer import routing_interface_lookup_candidates
 
     enabled = FAST_BASELINE_ADAPTER_CONTRACT_MODELS.intersection(rows_by_model)
     for model_string in sorted(enabled):
@@ -807,7 +818,14 @@ def bulk_load_vulnerabilities(runner, rows):
 
     device_names = {str(row["name"]).strip() for row in rows}
     platform_slugs = {str(row["platform_slug"]).strip() for row in rows}
-    devices = {obj.name: obj for obj in Device.objects.filter(name__in=device_names)}
+    # A VMware sync's ESXi host is never resolved by name: missing here, the fast path
+    # declines and the adapter skips the row.
+    devices = {
+        obj.name: obj
+        for obj in Device.objects.filter(name__in=device_names).exclude(
+            tags__slug="forward-vmware"
+        )
+    }
     platforms = {
         obj.slug: obj for obj in Platform.objects.filter(slug__in=platform_slugs)
     }

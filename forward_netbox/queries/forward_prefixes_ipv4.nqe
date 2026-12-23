@@ -8,6 +8,7 @@
 
 subinterface_ipv4(device_tag_include_tags: List<String>, device_tag_include_match: String, device_tag_exclude_tags: List<String>) =
   foreach device in network.devices
+  where !isKubernetesPod(device)
   where device.snapshotInfo.result == DeviceSnapshotResult.completed
   where device.platform.vendor != Vendor.FORWARD_CUSTOM
   where isEmpty(device_tag_include_tags)
@@ -18,6 +19,7 @@ subinterface_ipv4(device_tag_include_tags: List<String>, device_tag_include_matc
   where isEmpty(device_tag_exclude_tags)
     || !any(foreach tag in device_tag_exclude_tags select tag in device.tagNames)
   foreach interface in device.interfaces
+  where !isKubernetesPodLink(device, interface)
   foreach subinterface in interface.subinterfaces
   foreach address in subinterface.ipv4.addresses
   where address.prefixLength > 0
@@ -33,6 +35,7 @@ subinterface_ipv4(device_tag_include_tags: List<String>, device_tag_include_matc
 
 bridge_ipv4(device_tag_include_tags: List<String>, device_tag_include_match: String, device_tag_exclude_tags: List<String>) =
   foreach device in network.devices
+  where !isKubernetesPod(device)
   where device.snapshotInfo.result == DeviceSnapshotResult.completed
   where device.platform.vendor != Vendor.FORWARD_CUSTOM
   where isEmpty(device_tag_include_tags)
@@ -43,6 +46,7 @@ bridge_ipv4(device_tag_include_tags: List<String>, device_tag_include_match: Str
   where isEmpty(device_tag_exclude_tags)
     || !any(foreach tag in device_tag_exclude_tags select tag in device.tagNames)
   foreach interface in device.interfaces
+  where !isKubernetesPodLink(device, interface)
   where isPresent(interface.bridge?.ipv4?.addresses)
   foreach address in interface.bridge.ipv4.addresses
   where address.prefixLength > 0
@@ -58,6 +62,7 @@ bridge_ipv4(device_tag_include_tags: List<String>, device_tag_include_match: Str
 
 tunnel_ipv4(device_tag_include_tags: List<String>, device_tag_include_match: String, device_tag_exclude_tags: List<String>) =
   foreach device in network.devices
+  where !isKubernetesPod(device)
   where device.snapshotInfo.result == DeviceSnapshotResult.completed
   where device.platform.vendor != Vendor.FORWARD_CUSTOM
   where isEmpty(device_tag_include_tags)
@@ -68,6 +73,7 @@ tunnel_ipv4(device_tag_include_tags: List<String>, device_tag_include_match: Str
   where isEmpty(device_tag_exclude_tags)
     || !any(foreach tag in device_tag_exclude_tags select tag in device.tagNames)
   foreach interface in device.interfaces
+  where !isKubernetesPodLink(device, interface)
   where isPresent(interface.tunnel?.ipv4?.addresses)
   foreach address in interface.tunnel.ipv4.addresses
   where address.prefixLength > 0
@@ -83,6 +89,7 @@ tunnel_ipv4(device_tag_include_tags: List<String>, device_tag_include_match: Str
 
 routed_vlan_ipv4(device_tag_include_tags: List<String>, device_tag_include_match: String, device_tag_exclude_tags: List<String>) =
   foreach device in network.devices
+  where !isKubernetesPod(device)
   where device.snapshotInfo.result == DeviceSnapshotResult.completed
   where device.platform.vendor != Vendor.FORWARD_CUSTOM
   where isEmpty(device_tag_include_tags)
@@ -93,6 +100,7 @@ routed_vlan_ipv4(device_tag_include_tags: List<String>, device_tag_include_match
   where isEmpty(device_tag_exclude_tags)
     || !any(foreach tag in device_tag_exclude_tags select tag in device.tagNames)
   foreach interface in device.interfaces
+  where !isKubernetesPodLink(device, interface)
   where isPresent(interface.routedVlan?.ipv4?.addresses)
   foreach address in interface.routedVlan.ipv4.addresses
   where address.prefixLength > 0
@@ -105,6 +113,8 @@ routed_vlan_ipv4(device_tag_include_tags: List<String>, device_tag_include_match
     prefix: prefix,
     status: "active"
   };
+
+import "netbox_utilities";
 
 @query
 f(forward_netbox_shard_keys: List<String>, device_tag_include_tags: List<String>, device_tag_include_match: String, device_tag_exclude_tags: List<String>) =

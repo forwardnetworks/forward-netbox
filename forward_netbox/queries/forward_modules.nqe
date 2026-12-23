@@ -33,6 +33,7 @@ let component_description = if isPresent(component.description) && component.des
 let module_bay_name = if isPresent(component_name) then component_name else if isPresent(component_part_id) then component_part_id else replace(replace(toString(component.partType), "DevicePartType.", ""), "_", " ")
 let module_model = if isPresent(component_part_id) then component_part_id else if isPresent(component_description) then component_description else module_bay_name
 select distinct {
+  kubernetes_pod: isKubernetesPod(device),
   device: device.name,
   module_bay: truncate(module_bay_name, 100),
   manufacturer: manufacturer_name,

@@ -1,8 +1,12 @@
 from django.core.exceptions import ObjectDoesNotExist
 
-from ..exceptions import ForwardDependencySkipError
-from ..exceptions import ForwardSearchError
+from ..ports.exceptions import ForwardDependencySkipError
+from ..ports.exceptions import ForwardSearchError
+from ..ports.tenancy import tenant_scope
 from .sync_primitives import forget_lookup_object
+from .sync_primitives import vlan_id_in_range
+from .sync_primitives import vlan_id_out_of_range_message
+from .sync_primitives import VLAN_ID_OUT_OF_RANGE_REASON
 
 
 def _device_tag_ids(runner, device):
@@ -220,6 +224,19 @@ def _interface_untagged_vlan(runner, device, row):
             ),
         )
         return False, None
+    if vlan_id_in_range(vid) is None:
+        # The interface is still applied; only the VLAN NetBox cannot store is
+        # left unset. Without this the row read as "VLAN not imported".
+        runner._record_aggregated_skip_warning(
+            model_string="dcim.interface",
+            reason=VLAN_ID_OUT_OF_RANGE_REASON,
+            warning_message=vlan_id_out_of_range_message(
+                vid,
+                f"untagged VLAN assignment for interface `{row.get('name')}` "
+                f"on `{device.name}`",
+            ),
+        )
+        return False, None
     if vid == 1:
         # VID 1 is the implicit access default: forward_vlans.nqe intentionally
         # does not import VLAN 1 (NetBox represents an unset untagged_vlan as
@@ -332,6 +349,7 @@ def apply_dcim_interface(runner, row):
                 f"Removing existing cable from LAG interface `{row['name']}` on device `{device.name}` before updating interface type.",
                 obj=runner.sync,
             )
+            tenant_scope.get().guard_delete(runner.sync, existing_cable)
             existing_cable.delete()
             forget_lookup_object(runner, existing_interface)
     if row.get("lag"):

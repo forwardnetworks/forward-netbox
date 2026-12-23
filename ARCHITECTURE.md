@@ -7,7 +7,8 @@ bulk merge. An explicitly enabled, exact-version-pinned first baseline may use
 the fail-closed direct bulk path described below; it does not change the
 ongoing Branching workflow.
 
-The supported runtime is NetBox `4.6.5` with `netbox-branching` `1.1.1`.
+The supported runtime is NetBox `4.8.0`-`4.8.99` (tested on `4.8.0-beta1`) with
+`netbox-branching` `1.3.x` (tested on `1.3.0b1`); see [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## Runtime Flow
 
@@ -319,15 +320,42 @@ Recovery uses persisted facts rather than an inferred run ledger:
   `forward_netbox/utilities/workload_normalization.py`
 - Parameterized full-query delta state and successful-generation promotion:
   `forward_netbox/utilities/workload_state.py`, `ForwardWorkloadState`, and
-  `ingestion_merge.py`
+  `merge_flow.py`
 - Validation and configuration normalization:
   `forward_netbox/utilities/validation.py` and `model_validation.py`
 - Single-branch planning and execution: `branch_budget.py`,
-  `single_branch_executor.py`, `executor_base.py`, and `branch_lifecycle.py`
+  `single_branch_executor.py`, `executor_base.py`, `plan_item_apply.py`, and
+  `branch_lifecycle.py` (the branch change log only)
 - NetBox model adapters and primitives: `sync.py`, `sync_runner_adapters.py`,
   `sync_inventory_module.py`, `sync_primitives.py`, and adjacent adapter modules
-- Custom merge and ingestion lifecycle: `bulk_merge.py`, `merge.py`, and
-  `ingestion_merge.py`
+  (the writers reach the use-case functions they call back into through
+  `ports/writer_services.py`, and the reason codes and routing-policy model names they
+  share with the use cases live in the domain module `writer_constants.py`, re-exported
+  by `ports/writer_constants.py`; the plain constants the use cases take from the writers
+  live in `writer_shared_constants.py`, re-exported by `ports/writer_shared_constants.py`,
+  and the apply-engine model tables in `apply_engine_tables.py`, re-exported by
+  `ports/apply_engine_tables.py`;
+  the use cases call the writers through one port per writer family: `sync_core_models.py`
+  (site, manufacturer, platform, device role, device type) through
+  `ports/core_model_writer.py`, `sync_cable.py` through `ports/cable_writer.py`,
+  `sync_device.py` through `ports/device_writer.py`, `sync_interface.py` through
+  `ports/interface_writer.py`, `sync_ipam.py` through `ports/ipam_writer.py` and
+  `sync_routing_impl.py` (BGP, OSPF and peering rows, through the `sync_routing.py`
+  facade and directly) through `ports/routing_writer.py`; the bulk ORM writers, lookup-key
+  builders and branch change emitter of `apply_engine_bulk.py` through
+  `ports/bulk_apply.py`; the lookup, upsert and shared row helpers of `sync_primitives.py`
+  through `ports/row_store.py`; the health page's copy-SQL runtime check in
+  `apply_engine_decision.py` through `ports/copy_sql_runtime.py`; the engine decision and its
+  summary in `apply_engine.py` through `ports/apply_engine_selection.py`; the DLM rows in
+  `sync_dlm.py` through `ports/dlm_writer.py` and the inventory-item and module rows in
+  `sync_inventory_module.py` through `ports/inventory_module_writer.py`; the guard-trigger
+  SQL in `device_guard_triggers.py` through `ports/device_guard_triggers.py` and the
+  sync-created type census in `sync_created_types.py` through `ports/created_types.py`; the
+  optional-plugin registry in `plugin_integrations/` through `ports/plugin_integrations.py`)
+- Custom merge and ingestion lifecycle: `bulk_merge.py`, `merge.py`,
+  `merge_flow.py` (the merge flow of one ingestion, reached by the job module through
+  `ports/merge_driving.py`), and `ingestion_merge.py` (signal suppression, the job-schedule
+  transaction and merged-branch cleanup)
 - Post-merge generation guard and ownership control plane: `post_sync.py`,
   `ownership.py`, `scope_reconciliation.py`, and `vsys_parent.py`
 - Snapshot-guarded auxiliary analysis read model: `device_analysis.py`,
@@ -336,11 +364,30 @@ Recovery uses persisted facts rather than an inferred run ledger:
   views, API endpoints, and templates
 - Sensitive-content guard: `sensitive_content.py` and
   `scripts/check_sensitive_content.py`
+- Primary adapters' domain imports: the management commands and `jobs.py` take the plugin's models,
+  choices, exceptions, diagnostics helpers and the validation-org query helper from the
+  re-export ports `ports/models.py`, `ports/choices.py`, `ports/exceptions.py`,
+  `ports/diagnostics.py` and `ports/validation_org_query.py`, never from the domain modules. The REST API and GraphQL modules
+  likewise take them, the change-control choice sets and `branch_blocker` from
+  `ports/models.py`, `ports/choices.py`, `ports/exceptions.py`,
+  `ports/change_control_choices.py` and `ports/branch_link.py`. The filter sets, tables,
+  signal handlers and template extensions take theirs from the same ports.
+  The REST API names no filter set: `filter_set_wiring.py` (composition root) gives its
+  view sets their `filterset_class` from `ready()`, and the webhook asks the job-dispatch
+  port (`ports/job_dispatch.py`) whether a sync has an active job.
+  `web_filter_set_wiring.py` does the same for the web views (`ready()` binds their filter
+  sets last, after the job dispatch and web-job ports), and the buttons that queue jobs reach
+  them through `ports/web_jobs.py`. `utilities/dependency_preview.py` holds the dependency
+  preview the web layer and the job both use; the Kubernetes steps reach the device-file read
+  and the ownership rules through `ports/device_files.py` and `ports/kubernetes_ownership.py`.
+  Because `ready()` now imports `views.py` (with `forms` and `tables`), an import error there
+  also stops workers and `migrate`, not only the web pages.
 
 ## Non-Negotiable Constraints
 
 - Keep exactly one native Branching branch per sync.
-- Keep NetBox `4.6.5` and `netbox-branching` `1.1.1` as the 2.6 runtime matrix.
+- Keep the runtime matrix in [COMPATIBILITY.md](COMPATIBILITY.md) as the only
+  declared one: NetBox `4.8.x` with `netbox-branching` `1.3.x` for 26.12.
 - Never bypass pre-branch validation or mark an incomplete merge baseline-ready.
 - Require an invoking user or persisted sync owner for every inventory-writing
   job; never substitute an arbitrary superuser for ObjectChange attribution.

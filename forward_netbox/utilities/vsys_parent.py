@@ -9,7 +9,7 @@
 # whose parent left NetBox) is unlinked.
 from django.db import transaction
 
-from .forward_api import run_nqe_query
+from ..ports.forward_api import run_nqe_query
 
 PARENT_DEVICE_CF = "forward_parent_device"
 

@@ -74,6 +74,7 @@ foreach row in (
     let device_type_slug_raw = if isPresent(mapped_slug) then mapped_slug else raw_model_slug
     let device_type_slug = if isPresent(device_type_slug_raw) && device_type_slug_raw != "" then device_type_slug_raw else "unknown"
     select {
+      kubernetes_pod: isKubernetesPod(device),
       name: device.name,
       manufacturer: manufacturer_name,
       device_type: device_type_model,
@@ -201,6 +202,7 @@ foreach row in (
     let ep_role = if isConsoleServer then "Console Server" else "SNMP Endpoint"
     let ep_site = siteNameForRules(site_rules, endpoint.tagNames, if isPresent(endpoint.locationName) then endpoint.locationName else "")
     select {
+      kubernetes_pod: false,
       name: endpoint.name,
       manufacturer: ep_manuf,
       device_type: ep_model,

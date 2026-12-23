@@ -25,6 +25,7 @@ let platform_name = normalizeDevicePlatformName(device)
 let cve_ids = distinct(foreach finding in device.cveFindings where finding.isVulnerable select finding.cveId)
 foreach cve_id in cve_ids
 select {
+  kubernetes_pod: isKubernetesPod(device),
   name: device.name,
   cve_id: substring(cve_id, 0, 20),
   platform: platform_name,

@@ -49,7 +49,7 @@ def _site_created_by_someone_else(runner, row):
         return False
     own = getattr(runner, "_site_delete_own_request_ids", None)
     if own is None:
-        from ..models import ForwardIngestion
+        from ..ports.models import ForwardIngestion
 
         own = {
             str(rid)
@@ -68,10 +68,13 @@ def _objects_referencing_site(site):
     NetBox cascades a site delete into objects that merely carry it as a cached
     scope (prefixes and clusters keep a `_site` foreign key with CASCADE), so a
     delete that NetBox would allow can still take another system's prefixes with
-    it. A site is only the sync's to delete once nothing points at it - the same
-    rule Prune orphans applies (`scope_reconciliation._occupied_site_ids`).
+    it. A site is only the sync's to delete once nothing points at it through a
+    foreign key. Prune orphans applies a wider check
+    (`scope_reconciliation._occupied_site_ids`: many-to-many scopes and generic
+    relations too); a sync run's own site delete does not yet (that case is not
+    decided).
     """
-    from ..models import ForwardChangePolicyRule
+    from ..ports.models import ForwardChangePolicyRule
 
     referencing = []
     for relation in Site._meta.related_objects:

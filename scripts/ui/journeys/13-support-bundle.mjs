@@ -28,6 +28,10 @@ export default {
     await setRules("location UATSECRETPATTERN* -> uat-secret-site\ntag Tag-001 -> uat-other-site\n");
     open(`${baseURL}/plugins/forward/sync/`);
     await clickLink("ui-harness-sync");
+    await waitFor(
+      `Array.from(document.querySelectorAll('a')).some((a) => a.textContent.includes('Export Support Bundle'))`,
+      "the sync page",
+    );
     const href = evaluate(
       `Array.from(document.querySelectorAll('a')).find((a) => a.textContent.includes('Export Support Bundle')).getAttribute('href')`,
     );

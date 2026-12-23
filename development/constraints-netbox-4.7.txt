@@ -1,0 +1,21 @@
+# The NetBox 4.7 image: constraints.txt with netbox-branching 1.2.3. Keep the rest equal.
+# Pinned versions of the plugin's runtime dependencies as validated in CI — the
+# "tested == shipped" set, so a range in pyproject.toml can't silently ship an
+# untested resolution. Regenerate from the CI container with:
+#   uv pip freeze | grep -iE \
+#   '^(forward-sdk|httpx|netboxlabs-netbox-branching|pyzipper|cryptography|netbox-(cisco-aci|dlm|peering-manager|routing))=='
+# cryptography backs at-rest credential encryption (Fernet); it ships with NetBox
+# but is pinned here for audit/reproducibility.
+cryptography==50.0.2
+forward-sdk==26.12.0
+httpx==0.28.1
+netbox-cisco-aci==0.4.0
+netbox-dlm==0.10.1
+netboxlabs-netbox-branching==1.2.3
+netbox-peering-manager==0.3.1
+netbox-routing==0.5.1
+netbox-validity==3.6.1
+pyzipper==0.4.0
+# scrapli 2026.10.3 dropped AsyncDriver; scrapli_netconf (via netbox-validity) requires
+# scrapli>=2022.07.30 with no ceiling, so an unpinned image build fails to boot NetBox.
+scrapli==2026.2.20

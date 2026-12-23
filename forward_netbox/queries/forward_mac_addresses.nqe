@@ -3,6 +3,8 @@
  * @description Raw NQE for NetBox MAC addresses derived from Forward interface ethernet state.
  */
 
+import "netbox_utilities";
+
 candidateRows(forward_netbox_shard_keys: List<String>) =
   foreach device in network.devices
   where device.snapshotInfo.result == DeviceSnapshotResult.completed
@@ -12,6 +14,7 @@ candidateRows(forward_netbox_shard_keys: List<String>) =
   where interface.interfaceType == IfaceType.IF_ETHERNET
   where isPresent(interface.ethernet.macAddress)
   select distinct {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     device: device.name,
     interface: interface.name,
     mac: toString(interface.ethernet.macAddress),
@@ -29,6 +32,7 @@ let chosen_interface = min(foreach candidate in grouped_rows
   where candidate.device == chosen_device
   select candidate.interface)
 select {
+  kubernetes_pod: any(foreach candidate in grouped_rows where candidate.device == chosen_device && candidate.interface == chosen_interface select candidate.kubernetes_pod),
   device: chosen_device,
   interface: chosen_interface,
   mac: mac_address,

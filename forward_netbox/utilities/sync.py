@@ -1,76 +1,80 @@
 import logging
 
 from ..exceptions import ForwardQueryError
-from .module_readiness import module_bay_plan_row
-from .sync_cable import apply_dcim_cable
-from .sync_cable import delete_dcim_cable
-from .sync_cable import lookup_cable_between
-from .sync_contracts import canonical_cable_endpoint_identity
-from .sync_core_models import apply_dcim_devicerole
-from .sync_core_models import apply_dcim_devicetype
-from .sync_core_models import apply_dcim_manufacturer
-from .sync_core_models import apply_dcim_platform
-from .sync_core_models import apply_dcim_site
-from .sync_core_models import delete_dcim_devicerole
-from .sync_core_models import delete_dcim_devicetype
-from .sync_core_models import delete_dcim_manufacturer
-from .sync_core_models import delete_dcim_platform
-from .sync_core_models import delete_dcim_site
-from .sync_device import apply_dcim_device
-from .sync_device import apply_dcim_virtualchassis
-from .sync_device import delete_dcim_device
-from .sync_device import delete_dcim_virtualchassis
-from .sync_dlm import apply_netbox_dlm_cve
-from .sync_dlm import apply_netbox_dlm_devicesoftware
-from .sync_dlm import apply_netbox_dlm_hardwarenotice
-from .sync_dlm import apply_netbox_dlm_softwareversion
-from .sync_dlm import apply_netbox_dlm_vulnerability
-from .sync_dlm import delete_netbox_dlm_cve
-from .sync_dlm import delete_netbox_dlm_devicesoftware
-from .sync_dlm import delete_netbox_dlm_hardwarenotice
-from .sync_dlm import delete_netbox_dlm_softwareversion
-from .sync_dlm import delete_netbox_dlm_vulnerability
-from .sync_events import EventsClearer
-from .sync_execution import run_sync_stage
-from .sync_interface import apply_dcim_interface
-from .sync_interface import apply_dcim_macaddress
-from .sync_interface import apply_extras_taggeditem
-from .sync_interface import delete_dcim_interface
-from .sync_interface import delete_dcim_macaddress
-from .sync_interface import delete_extras_taggeditem
-from .sync_inventory_module import apply_dcim_inventoryitem
-from .sync_inventory_module import apply_dcim_module
-from .sync_inventory_module import delete_dcim_inventoryitem
-from .sync_inventory_module import delete_dcim_module
-from .sync_ipam import apply_ipam_fhrpgroup
-from .sync_ipam import apply_ipam_ipaddress
-from .sync_ipam import apply_ipam_prefix
-from .sync_ipam import apply_ipam_vlan
-from .sync_ipam import apply_ipam_vrf
-from .sync_ipam import delete_ipam_fhrpgroup
-from .sync_ipam import delete_ipam_ipaddress
-from .sync_ipam import delete_ipam_prefix
-from .sync_ipam import delete_ipam_vlan
-from .sync_ipam import delete_ipam_vrf
-from .sync_primitives import coalesce_lookup as sync_coalesce_lookup
-from .sync_primitives import coalesce_sets_for as sync_coalesce_sets_for
-from .sync_primitives import coalesce_update_or_create as sync_coalesce_update_or_create
-from .sync_primitives import coalesce_upsert as sync_coalesce_upsert
-from .sync_primitives import content_type_for as sync_content_type_for
-from .sync_primitives import delete_by_coalesce as sync_delete_by_coalesce
-from .sync_primitives import get_device_by_name as sync_get_device_by_name
-from .sync_primitives import get_unique_or_raise as sync_get_unique_or_raise
-from .sync_primitives import lookup_device_by_name as sync_lookup_device_by_name
-from .sync_primitives import lookup_interface as sync_lookup_interface
-from .sync_primitives import lookup_module_bay as sync_lookup_module_bay
-from .sync_primitives import model_field_values as sync_model_field_values
-from .sync_primitives import optional_model as sync_optional_model
-from .sync_primitives import update_existing_or_create as sync_update_existing_or_create
-from .sync_primitives import upsert_row as sync_upsert_row
-from .sync_primitives import upsert_row_from_defaults as sync_upsert_row_from_defaults
-from .sync_primitives import (
+from ..ports.cable_writer import apply_dcim_cable
+from ..ports.cable_writer import delete_dcim_cable
+from ..ports.cable_writer import lookup_cable_between
+from ..ports.core_model_writer import apply_dcim_devicerole
+from ..ports.core_model_writer import apply_dcim_devicetype
+from ..ports.core_model_writer import apply_dcim_manufacturer
+from ..ports.core_model_writer import apply_dcim_platform
+from ..ports.core_model_writer import apply_dcim_site
+from ..ports.core_model_writer import delete_dcim_devicerole
+from ..ports.core_model_writer import delete_dcim_devicetype
+from ..ports.core_model_writer import delete_dcim_manufacturer
+from ..ports.core_model_writer import delete_dcim_platform
+from ..ports.core_model_writer import delete_dcim_site
+from ..ports.device_writer import apply_dcim_device
+from ..ports.device_writer import apply_dcim_virtualchassis
+from ..ports.device_writer import delete_dcim_device
+from ..ports.device_writer import delete_dcim_virtualchassis
+from ..ports.dlm_writer import apply_netbox_dlm_cve
+from ..ports.dlm_writer import apply_netbox_dlm_devicesoftware
+from ..ports.dlm_writer import apply_netbox_dlm_hardwarenotice
+from ..ports.dlm_writer import apply_netbox_dlm_softwareversion
+from ..ports.dlm_writer import apply_netbox_dlm_vulnerability
+from ..ports.dlm_writer import delete_netbox_dlm_cve
+from ..ports.dlm_writer import delete_netbox_dlm_devicesoftware
+from ..ports.dlm_writer import delete_netbox_dlm_hardwarenotice
+from ..ports.dlm_writer import delete_netbox_dlm_softwareversion
+from ..ports.dlm_writer import delete_netbox_dlm_vulnerability
+from ..ports.interface_writer import apply_dcim_interface
+from ..ports.interface_writer import apply_dcim_macaddress
+from ..ports.interface_writer import apply_extras_taggeditem
+from ..ports.interface_writer import delete_dcim_interface
+from ..ports.interface_writer import delete_dcim_macaddress
+from ..ports.interface_writer import delete_extras_taggeditem
+from ..ports.inventory_module_writer import apply_dcim_inventoryitem
+from ..ports.inventory_module_writer import apply_dcim_module
+from ..ports.inventory_module_writer import delete_dcim_inventoryitem
+from ..ports.inventory_module_writer import delete_dcim_module
+from ..ports.ipam_writer import apply_ipam_fhrpgroup
+from ..ports.ipam_writer import apply_ipam_ipaddress
+from ..ports.ipam_writer import apply_ipam_prefix
+from ..ports.ipam_writer import apply_ipam_vlan
+from ..ports.ipam_writer import apply_ipam_vrf
+from ..ports.ipam_writer import delete_ipam_fhrpgroup
+from ..ports.ipam_writer import delete_ipam_ipaddress
+from ..ports.ipam_writer import delete_ipam_prefix
+from ..ports.ipam_writer import delete_ipam_vlan
+from ..ports.ipam_writer import delete_ipam_vrf
+from ..ports.row_store import coalesce_lookup as sync_coalesce_lookup
+from ..ports.row_store import coalesce_sets_for as sync_coalesce_sets_for
+from ..ports.row_store import (
+    coalesce_update_or_create as sync_coalesce_update_or_create,
+)
+from ..ports.row_store import coalesce_upsert as sync_coalesce_upsert
+from ..ports.row_store import content_type_for as sync_content_type_for
+from ..ports.row_store import delete_by_coalesce as sync_delete_by_coalesce
+from ..ports.row_store import get_device_by_name as sync_get_device_by_name
+from ..ports.row_store import get_unique_or_raise as sync_get_unique_or_raise
+from ..ports.row_store import lookup_device_by_name as sync_lookup_device_by_name
+from ..ports.row_store import lookup_interface as sync_lookup_interface
+from ..ports.row_store import lookup_module_bay as sync_lookup_module_bay
+from ..ports.row_store import model_field_values as sync_model_field_values
+from ..ports.row_store import optional_model as sync_optional_model
+from ..ports.row_store import (
+    update_existing_or_create as sync_update_existing_or_create,
+)
+from ..ports.row_store import upsert_row as sync_upsert_row
+from ..ports.row_store import upsert_row_from_defaults as sync_upsert_row_from_defaults
+from ..ports.row_store import (
     upsert_values_from_defaults as sync_upsert_values_from_defaults,
 )
+from .module_readiness import module_bay_plan_row
+from .sync_contracts import canonical_cable_endpoint_identity
+from .sync_events import EventsClearer
+from .sync_execution import run_sync_stage
 from .sync_reporting import ACI_EPG_BRIDGE_DOMAIN_MISSING_REASON
 from .sync_reporting import ACI_FILTER_ENTRY_PORT_RANGE_REASON
 from .sync_reporting import ACI_NODE_DEVICE_AMBIGUOUS_REASON

@@ -6,7 +6,7 @@
 # would silently compare two different questions.
 from dataclasses import dataclass
 
-from ..utilities.forward_api import resolve_nqe_query_reference
+from ..ports.forward_api import resolve_nqe_query_reference
 from ..utilities.query_execution_contract import query_source_sha256
 from .choices import ForwardCriterionExpectationChoices as Expectation
 

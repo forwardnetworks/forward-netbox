@@ -12,6 +12,14 @@ from .primary_ip_reasons import NEEDS_A_PERSON
 
 # slug -> (why, fixable, what to do)
 KNOWN = {
+    "vlan-id-out-of-range": (
+        "Forward reports a VLAN id outside 1-4094, which NetBox cannot store, so "
+        "that VLAN (or an interface's or binding's link to it) was left out. The "
+        "rest of the run went on.",
+        NEEDS_A_PERSON,
+        "Check the id on the device in Forward (the warning names it and the site); "
+        "nothing in NetBox needs fixing, and no VLAN NetBox holds was removed.",
+    ),
     "subinterface-parent-not-found": (
         "The subinterface names a parent interface that is not on the device in "
         "NetBox, so it was not created without one.",

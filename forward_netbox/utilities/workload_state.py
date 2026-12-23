@@ -11,10 +11,11 @@ from django.db.models import Q
 from django.utils import timezone
 from rq.timeouts import JobTimeoutException
 
+from . import tenant_scope
 from ..exceptions import ForwardQueryError
 from .delete_policy import should_suppress_aci_deletes
-from .sync_contracts import canonical_cable_endpoint_identity
-from .sync_contracts import row_coalesce_field_is_complete
+from .row_identity import _canonical_json
+from .row_identity import canonical_row_identity
 
 logger = logging.getLogger(__name__)
 
@@ -33,53 +34,8 @@ class PendingWorkloadState:
     row_count: int
 
 
-def _canonical_json(value) -> str:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-        default=str,
-    )
-
-
 def _digest(value) -> str:
     return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
-
-
-def canonical_row_identity(model_string, row, coalesce_fields) -> str:
-    if model_string == "dcim.cable":
-        endpoints = canonical_cable_endpoint_identity(row)
-        if endpoints is not None:
-            return _canonical_json({"cable_endpoints": endpoints})
-    if model_string == "ipam.fhrpgroup":
-        # Durable full-state reconciliation must retain every participant.
-        # Group-level coalesce alone would overwrite all but one assignment and
-        # can manufacture a later delete for a still-present group member.
-        fields = (
-            "protocol",
-            "group_id",
-            "address",
-            "vrf",
-            "device",
-            "interface",
-        )
-        if all(row.get(field) not in (None, "") for field in fields[:3] + fields[4:]):
-            return _canonical_json(
-                {"fhrp_participant": {field: row.get(field) for field in fields}}
-            )
-
-    for field_set in coalesce_fields:
-        if all(
-            row_coalesce_field_is_complete(model_string, row, field_name)
-            for field_name in field_set
-        ):
-            return _canonical_json(
-                {field_name: row.get(field_name) for field_name in field_set}
-            )
-    raise ForwardQueryError(
-        f"Unable to derive durable workload identity for `{model_string}`."
-    )
 
 
 def canonical_row_identity_hash(model_string, row, coalesce_fields) -> str:
@@ -368,11 +324,14 @@ def _peer_delete_protection(sync, model_string, identity_contract_hash):
         .exclude(sync=sync)
         .values_list("sync_id", flat=True)
     )
+    peers = ForwardSync.objects.filter(pk__in=baseline_peer_sync_ids)
+    scope = tenant_scope.scope_for(sync)
+    if scope is not None:
+        # Another tenant's rows are not this sync's, so its syncs protect nothing here.
+        peers = peers.filter(source__tenant_id=scope.tenant_id)
     peer_sync_ids = {
         peer.pk
-        for peer in ForwardSync.objects.filter(pk__in=baseline_peer_sync_ids).only(
-            "pk", "parameters"
-        )
+        for peer in peers.only("pk", "parameters")
         if peer.is_model_enabled(model_string)
     }
     if not peer_sync_ids:
@@ -759,6 +718,17 @@ class ForeignDeleteBlockerNotAllowlisted(RuntimeError):
         self.count = count
 
 
+class ForeignDeleteBlockerHeld(ForeignDeleteBlockerNotAllowlisted):
+    """A blocker belongs to another owner, so the release does not take it."""
+
+    def __init__(self, label, count):
+        super().__init__(label, count)
+        self.args = (
+            f"Not released: {count} `{label}` row(s) blocking this delete are "
+            "held by another owner.",
+        )
+
+
 class ForeignDeleteBlockerSafetyCapExceeded(RuntimeError):
     """The release loop did not converge within its bounded iteration cap.
 
@@ -789,9 +759,12 @@ def release_foreign_delete_blockers(instance, *, allowed_app_labels=None):
     or `ForeignDeleteBlockerSafetyCapExceeded`.
     """
     from django.db import DEFAULT_DB_ALIAS
+    from django.db.models import Model
     from django.db.models.deletion import Collector
     from django.db.models.deletion import ProtectedError
     from django.db.models.deletion import RestrictedError
+
+    from .routing_owners import owning_device_ids
 
     allowed_app_labels = frozenset(allowed_app_labels or RELEASABLE_FOREIGN_APP_LABELS)
     released = {}
@@ -809,6 +782,14 @@ def release_foreign_delete_blockers(instance, *, allowed_app_labels=None):
             raise ForeignDeleteBlockerNotAllowlisted(
                 model._meta.label, len(blockers)
             ) from exc
+        cache = {}
+        if isinstance(instance, Model) and any(
+            tenant_scope.release_held(
+                instance, obj, owning_device_ids(obj, _cache=cache)
+            )
+            for obj in blockers
+        ):
+            raise ForeignDeleteBlockerHeld(model._meta.label, len(blockers)) from exc
         pks = [obj.pk for obj in blockers]
         _delete_releasing(model.objects.filter(pk__in=pks))
         released[model._meta.label] = released.get(model._meta.label, 0) + len(pks)
@@ -1264,7 +1245,7 @@ def apply_durable_workload_deltas(sync, workloads):
                 device_id_by_name.get(str(value["row"].get("name") or "").strip())
                 for value in absent_entries.values()
             } - {None}
-            from .scope_reconciliation import partition_quarantined_orphans
+            from .absence_quarantine import partition_quarantined_orphans
 
             partition = partition_quarantined_orphans(sync, sorted(absent_ids))
             eligible_ids = set(partition["eligible_pks"])
@@ -1276,8 +1257,8 @@ def apply_durable_workload_deltas(sync, workloads):
             # fault, not as attrition - unattended, there is no operator to ask,
             # so the answer is to delete nothing and let the streaks keep
             # advancing until someone looks.
-            from .scope_reconciliation import SCOPE_SHRINK_REFUSAL_FLOOR
-            from .scope_reconciliation import SCOPE_SHRINK_REFUSAL_RATIO
+            from .absence_quarantine import SCOPE_SHRINK_REFUSAL_FLOOR
+            from .absence_quarantine import SCOPE_SHRINK_REFUSAL_RATIO
 
             previously_managed = len(ownership_entries)
             if (
@@ -1397,7 +1378,7 @@ def apply_durable_workload_deltas(sync, workloads):
                 current_state.payload_checksum,
             )
             if moving_devices and model_string in SITE_DEPENDENT_CHILD_MODELS:
-                from .query_fetch_execution import _row_device_names
+                from .row_devices import _row_device_names
 
                 restage_for_move = {
                     identity
@@ -1426,7 +1407,7 @@ def apply_durable_workload_deltas(sync, workloads):
             # device may have been pruned with its rows, and a row recorded as
             # current would then never be recreated.
             if scope_device_names is not None:
-                from .query_fetch_execution import _row_device_names
+                from .row_devices import _row_device_names
 
                 for identity, value in list(absent_entries.items()):
                     devices = _row_device_names(model_string, value["row"])

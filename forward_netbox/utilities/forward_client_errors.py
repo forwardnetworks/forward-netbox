@@ -37,13 +37,13 @@ from forward_sdk.errors import ForwardResponseError
 from forward_sdk.errors import ForwardTimeoutError as SDKForwardTimeoutError
 from forward_sdk.errors import ForwardTransportError
 
-from ..exceptions import ForwardClientError
-from ..exceptions import ForwardConnectivityError
-from ..exceptions import ForwardFetchBudgetExceededError
-from ..exceptions import ForwardLicenseTierError
-from ..exceptions import ForwardSyncError
-from .license_tier import is_license_tier_denial
-from .license_tier import license_tier_denial_message
+from ..ports.exceptions import ForwardClientError
+from ..ports.exceptions import ForwardConnectivityError
+from ..ports.exceptions import ForwardFetchBudgetExceededError
+from ..ports.exceptions import ForwardLicenseTierError
+from ..ports.exceptions import ForwardSyncError
+from ..ports.license_tier import is_license_tier_denial
+from ..ports.license_tier import license_tier_denial_message
 
 # Moved here from `forward_api_impl.py` (which re-imports it, since its own
 # `_request()` still needs it until step 5's transport swap) rather than

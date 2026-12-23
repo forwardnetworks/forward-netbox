@@ -1,8 +1,49 @@
 from django.core.exceptions import ObjectDoesNotExist
 
-from ..exceptions import ForwardDependencySkipError
-from ..exceptions import ForwardSearchError
-from ..exceptions import ForwardSyncDataError
+from ..ports.exceptions import ForwardDependencySkipError
+from ..ports.exceptions import ForwardSearchError
+from ..ports.exceptions import ForwardSyncDataError
+from ..ports.tenancy import tenancy
+from ..ports.tenancy import tenant_scope
+
+
+_VMWARE_TAG_SLUG = "forward-vmware"
+
+
+def _vmware_host_named(name):
+    """Whether a device with this name (any case) is a VMware sync's ESXi host.
+
+    The device sync never writes or deletes one: a Forward
+    device row with the host's name, an SNMP endpoint for one, would otherwise
+    become a second writer of the host. The row is held instead.
+    """
+    from dcim.models import Device
+
+    return (
+        bool(name)
+        and Device.objects.filter(
+            name__iexact=str(name), tags__slug=_VMWARE_TAG_SLUG
+        ).exists()
+    )
+
+
+def hold_vmware_host_row(runner, row, *, mark_failed=True):
+    """Hold a device row with a VMware host's name. The row is marked failed as
+    a dependency, so its interfaces, addresses and tags are skipped with that
+    reason rather than failing to find a device."""
+    name = row["name"]
+    if mark_failed:
+        runner._mark_dependency_failed("dcim.device", row)
+    runner._record_aggregated_skip_warning(
+        model_string="dcim.device",
+        reason="device-named-like-a-vmware-host",
+        warning_message=(
+            f"Skipping device `{name}`: a VMware ESXi host device with that name "
+            f"exists (tag `{_VMWARE_TAG_SLUG}`), and the device sync does not "
+            "write or remove the VMware sync's hosts."
+        ),
+    )
+    return False
 
 
 def delete_dcim_device(runner, row):
@@ -12,6 +53,8 @@ def delete_dcim_device(runner, row):
     name = str(row.get("name") or "").strip()
     if not name:
         return False
+    if _vmware_host_named(name):
+        return hold_vmware_host_row(runner, row, mark_failed=False)
 
     site = None
     if row.get("site_slug"):
@@ -30,13 +73,16 @@ def delete_dcim_device(runner, row):
         from django.db import transaction
         from netbox.context import current_request
 
-        from ..models import ForwardDeviceIdentity
-        from .apply_engine_bulk import emit_branch_object_changes
-        from .bulk_delete import collector_delete_without_model_signals
+        from ..ports.models import ForwardDeviceIdentity
+        from ..ports.bulk_apply import emit_branch_object_changes
+        from ..ports.unit_of_work import collector_delete_without_model_signals
 
-        device = runner._get_unique_or_raise(Device, lookup)
+        rules = tenant_scope.get()
+        with rules.without_adoption(rules.scope_of(runner)):
+            device = runner._get_unique_or_raise(Device, lookup)
         if device is None:
             return False
+        rules.guard_delete(runner.sync, device)
         from django.db.models.deletion import ProtectedError
 
         from .sync_primitives import protected_delete_skip
@@ -219,14 +265,15 @@ def _ensure_scope_tag(runner, name):
     from django.utils.text import slugify
     from extras.models import Tag
 
-    slug = slugify(name)
-    if not slug:
+    tag_name = tenancy.get().scope_tag_name(runner.sync.source, name)
+    slug = slugify(tag_name)
+    if not slugify(name):
         cache[name] = None
         return None
     tag, _ = runner._upsert_values_from_defaults(
         "extras.taggeditem",
         Tag,
-        values={"name": name, "slug": slug, "color": "9e9e9e"},
+        values={"name": tag_name, "slug": slug, "color": "9e9e9e"},
         coalesce_sets=[("slug",), ("name",)],
     )
     cache[name] = tag
@@ -251,12 +298,21 @@ def _relabel_move_device(runner, name, site):
     """
     from dcim.models import Device
 
-    from ..exceptions import ForwardSearchError
-    from ..models import ForwardDeviceIdentity
+    from ..ports.exceptions import ForwardSearchError
+    from ..ports.models import ForwardDeviceIdentity
 
     if not name or site is None or getattr(site, "pk", None) is None:
         return None
-    candidates = list(Device.objects.filter(name__iexact=name).exclude(site=site))
+    # A VMware ESXi host device is never moved here. The slug is
+    # `choices.FORWARD_VMWARE_TAG_SLUG`, named rather than imported (this
+    # adapter's layer may not import it); a test pins the two equal.
+    rules = tenant_scope.get()
+    candidates = list(
+        rules.visible(rules.scope_of(runner), Device.objects.all())
+        .filter(name__iexact=name)
+        .exclude(site=site)
+        .exclude(tags__slug=_VMWARE_TAG_SLUG)
+    )
     if not candidates:
         return None
     # `runner.sync` is a stand-in object (no real pk) for callers with no
@@ -330,6 +386,8 @@ def _case_variant_device(runner, name, site):
 def apply_dcim_device(runner, row):
     from dcim.models import Device
 
+    if _vmware_host_named(row.get("name")):
+        return hold_vmware_host_row(runner, row)
     site = runner._ensure_site({"name": row["site"], "slug": row["site_slug"]})
     role = runner._ensure_role(
         {"name": row["role"], "slug": row["role_slug"], "color": row["role_color"]}
@@ -356,6 +414,18 @@ def apply_dcim_device(runner, row):
                 row.get("platform_manufacturer_authoritative")
             ),
         )
+
+    # One writer per field: on a node device the Kubernetes step placed (both of its
+    # owner tags), that step owns `role`.
+    from ..ports.kubernetes_ownership import kubernetes_node_role_ids
+
+    owned_role_id = kubernetes_node_role_ids([row["name"]]).get(
+        str(row["name"]).lower()
+    )
+    if owned_role_id is not None:
+        from dcim.models import DeviceRole
+
+        role = DeviceRole.objects.filter(pk=owned_role_id).first() or role
 
     defaults = {
         "name": row["name"],
@@ -409,7 +479,7 @@ def apply_dcim_device(runner, row):
         # name-only coalesce matches by name and the upsert saves the new
         # site, and `save()` revalidates nothing below the device. Revalidate
         # its interfaces here, at the point the state is made.
-        from .interface_vlan_audit import clear_cross_site_untagged_vlans
+        from ..ports.writer_services import clear_cross_site_untagged_vlans
 
         clear_cross_site_untagged_vlans(runner, [device.pk])
 

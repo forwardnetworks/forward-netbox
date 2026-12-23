@@ -1,3 +1,4 @@
+from collections import Counter
 from ipaddress import ip_interface
 
 from django.core.exceptions import ValidationError
@@ -6,14 +7,86 @@ from django.db.models import Q
 from django.db.models.deletion import ProtectedError
 from rq.timeouts import JobTimeoutException
 
-from ..exceptions import ForwardDependencySkipError
-from ..exceptions import ForwardQueryError
-from ..exceptions import ForwardSearchError
-from .context_ip_copies import exclude_context_copies
-from .sync_contracts import preserve_existing_on_blank_fields_for_model
+from ..ports.exceptions import ForwardDependencySkipError
+from ..ports.exceptions import ForwardQueryError
+from ..ports.exceptions import ForwardSearchError
+from ..ports.sync_contracts import preserve_existing_on_blank_fields_for_model
+from ..ports.tenancy import tenant_scope
+from ..ports.writer_services import exclude_context_copies
+from ..ports.writer_shared_constants import DEPENDENCY_LOOKUP_PAIR_CHUNK_SIZE
+from ..ports.writer_shared_constants import DEPENDENCY_PARENT_DEVICE_FIELDS
+from ..ports.writer_shared_constants import (  # noqa: F401 - re-export
+    DEPENDENCY_PARENT_DEVICE_MODELS,
+)
+from ..ports.writer_shared_constants import VLAN_ID_OUT_OF_RANGE_REASON
 
 
-DEPENDENCY_LOOKUP_PAIR_CHUNK_SIZE = 500
+# A VMware sync's ESXi host device (`choices.FORWARD_VMWARE_TAG_SLUG`, named here
+# because this layer may not import it; a test pins the two equal). Rows keyed by device
+# name never resolve to one: the device sync holds a row with a host's name, and its
+# interfaces, addresses and tags must not land on the host either.
+VMWARE_HOST_TAG_SLUG = "forward-vmware"
+
+
+def devices_by_name_excluding_vmware_hosts(queryset):
+    return queryset.exclude(tags__slug=VMWARE_HOST_TAG_SLUG)
+
+
+_VLAN_ID_MIN = 1
+_VLAN_ID_MAX = 4094
+
+
+def vlan_id_in_range(value):
+    """The VLAN id as an int when NetBox can store it, else None."""
+    try:
+        vid = int(value)
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: an infinite float; NaN raises ValueError.
+        return None
+    if isinstance(value, float) and value != vid:
+        return None
+    return vid if _VLAN_ID_MIN <= vid <= _VLAN_ID_MAX else None
+
+
+def vlan_id_out_of_range_message(value, what):
+    return (
+        f"Skipping {what} because VLAN ID `{value}` is outside the range NetBox "
+        f"stores ({_VLAN_ID_MIN}-{_VLAN_ID_MAX})."
+    )
+
+
+def record_vlan_row_out_of_range(runner, row):
+    """Record one skipped `ipam.vlan` row whose id NetBox cannot store.
+
+    Two records, because each is read in a different place: a warning in the
+    run's log that names the id and the site, and an ingestion issue carrying
+    the reason, which the Issues tab and the support bundle count by reason
+    (`by_skip_reason`) and explain from the skip-reason catalogue. The run's
+    per-model statistics are not that place on an auto-merged run: the merge
+    resets them to its own counts. The issue is a skip
+    (`ForwardDependencySkipError`), so it never holds the baseline back.
+    """
+    runner._record_aggregated_skip_warning(
+        model_string="ipam.vlan",
+        reason=VLAN_ID_OUT_OF_RANGE_REASON,
+        warning_message=vlan_id_out_of_range_message(
+            row.get("vid"), f"VLAN at site `{row.get('site')}`"
+        ),
+        sample=row,
+    )
+    runner._record_issue(
+        "ipam.vlan",
+        "Skipping a VLAN whose id NetBox cannot store (1-4094).",
+        row,
+        exception=ForwardDependencySkipError(
+            "VLAN id out of range",
+            model_string="ipam.vlan",
+            reason=VLAN_ID_OUT_OF_RANGE_REASON,
+        ),
+        log_level="info",
+    )
+
+
 UNIQUE_LOOKUP_CACHE_FIELD_SETS = {
     "dcim.devicerole": (("slug",), ("name",)),
     "dcim.cable": (("pk",),),
@@ -217,13 +290,23 @@ def coalesce_update_or_create(
                 raise
 
     update_fields = []
+    changed_values = {}
     for field, value in _authoritative_update_values(
         model._meta.label_lower,
         update_values,
     ).items():
         if not _model_field_value_matches(model, obj, field, value):
-            setattr(obj, field, value)
+            changed_values[field] = value
             update_fields.append(field)
+    if changed_values:
+        # NetBox 4.8 snapshots an existing object on save when a request is active and
+        # logs a warning per row when none was taken. The snapshot is the prior state, so
+        # it is taken before the first field is set, and only for a row that changes.
+        snapshot = getattr(obj, "snapshot", None)
+        if callable(snapshot):
+            snapshot()
+        for field, value in changed_values.items():
+            setattr(obj, field, value)
     if update_fields:
         try:
             obj.full_clean()
@@ -296,7 +379,9 @@ def get_unique_or_raise(runner, model, lookup):
         # Per-context copies of a shared management address share its address
         # and VRF; the apply identifies the synced row only.
         queryset = exclude_context_copies(queryset)
-    matches = list(queryset.order_by("pk")[:2])
+    rules = tenant_scope.get()
+    scope = rules.scope_of(runner)
+    matches = rules.matching(scope, queryset, lookup)
     if not matches:
         return None
     if len(matches) > 1:
@@ -306,6 +391,7 @@ def get_unique_or_raise(runner, model, lookup):
             context=lookup,
         )
     obj = matches[0]
+    rules.admit(scope, obj)
     remember_lookup_object(runner, obj)
     _remember_unique_lookup(runner, model, lookup, obj)
     return obj
@@ -364,9 +450,24 @@ def _remember_unique_lookups(runner, model, lookups, obj):
 
 def _remember_unique_lookup(runner, model, lookup, obj):
     cache_key = _unique_lookup_cache_key(model, lookup)
-    if cache_key is not None:
+    if cache_key is not None and _admitted(runner, obj):
         runner._unique_lookup_cache[cache_key] = obj
         runner._primed_missing_unique_lookup_keys.discard(cache_key)
+
+
+def _admitted(runner, obj):
+    """Only a row of the sync's tenant is ever cached; a primer reads all rows."""
+    if obj is None or not hasattr(obj, "_meta"):
+        return True
+    rules = tenant_scope.get()
+    scope = rules.scope_of(runner)
+    if (
+        scope is not None
+        and not scope.adopting
+        and getattr(obj, "tenant_id", 0) is None
+    ):
+        return False  # left for a later write to adopt, so never cached
+    return rules.admit(scope, obj)
 
 
 def _unique_lookup_cache_key(model, lookup):
@@ -563,8 +664,12 @@ def protected_delete_skip(model, exc, *, obj=None, context=None):
     still pointing at it is the whole answer, and they are schema identifiers -
     unlike `context`, which is the object's own name or slug.
     """
+    blockers = list(getattr(exc, "protected_objects", ()) or ())
+    detail = exc
+    if not tenant_scope.get().may_show(blockers):
+        detail = "rows held by another owner"
     return ForwardDependencySkipError(
-        f"Skipping delete for `{model._meta.label_lower}` due to protected dependencies: {exc}",
+        f"Skipping delete for `{model._meta.label_lower}` due to protected dependencies: {detail}",
         model_string=model._meta.label_lower,
         dependency=_protecting_model_labels(exc),
         dependency_is_protecting=True,
@@ -613,13 +718,42 @@ def _rows_a_delete_would_blank(obj):
     return list(found.values())
 
 
+# The tag on everything the Kubernetes step makes
+# (`sync_kubernetes.KUBERNETES_TAG_SLUG`, named rather than imported).
+KUBERNETES_TAG_SLUG = "forward-kubernetes"
+
+
+def _made_by_kubernetes_step(obj):
+    tags = getattr(obj, "tags", None)
+    if tags is None or not hasattr(tags, "filter"):
+        return False
+    return tags.filter(slug=KUBERNETES_TAG_SLUG).exists()
+
+
 def delete_by_coalesce(runner, model, lookups):
     lookups = _dedupe_lookups([lookup for lookup in lookups or [] if lookup])
     if not lookups:
         return False
+    rules = tenant_scope.get()
+    scope = rules.scope_of(runner)
     for lookup in lookups:
-        obj = get_unique_or_raise(runner, model, lookup)
+        with rules.without_adoption(scope):
+            obj = get_unique_or_raise(runner, model, lookup)
         if obj is not None:
+            if _made_by_kubernetes_step(obj):
+                # Only the Kubernetes step's own producer removes what it made: a diff,
+                # a baseline or a scope prune knows nothing of its measurement. Refused,
+                # not deleted; the caller records the refusal.
+                runner._record_aggregated_skip_warning(
+                    model_string=model._meta.label_lower,
+                    reason="kubernetes-owned-delete-refused",
+                    warning_message=(
+                        f"Not deleting {model._meta.label_lower} `{obj}`: the "
+                        "Kubernetes step made it (tag "
+                        f"`{KUBERNETES_TAG_SLUG}`), and only that step removes it."
+                    ),
+                )
+                return False
             if model._meta.label_lower in SHARED_CATALOG_MODELS:
                 try:
                     still_used = _rows_a_delete_would_blank(obj)
@@ -633,6 +767,7 @@ def delete_by_coalesce(runner, model, lookups):
                         set(still_used),
                     )
                     raise protected_delete_skip(model, exc, obj=obj, context=lookup)
+            rules.guard_delete(getattr(runner, "sync", None), obj)
             try:
                 obj.delete()
             except ProtectedError as exc:
@@ -675,7 +810,7 @@ def content_type_for(runner, model):
 
 
 def remember_lookup_object(runner, obj):
-    if obj is None:
+    if obj is None or not _admitted(runner, obj):
         return
     label = obj._meta.label_lower
     if label == "dcim.device" and getattr(obj, "name", None):
@@ -749,24 +884,35 @@ def get_device_by_name(runner, device_name):
         return runner._device_by_name_cache[device_name]
     if device_name in runner._missing_device_by_name_cache:
         raise Device.DoesNotExist
-    try:
-        device = Device.objects.get(name=device_name)
-    except Device.DoesNotExist:
+    rules = tenant_scope.get()
+    scope = rules.scope_of(runner)
+    queryset = devices_by_name_excluding_vmware_hosts(
+        Device.objects.filter(name=device_name)
+    )
+    matches = rules.matching(scope, queryset, {"name": device_name})
+    if not matches:
         runner._missing_device_by_name_cache.add(device_name)
-        raise
-    except Device.MultipleObjectsReturned:
+        raise Device.DoesNotExist
+    device = matches[0]
+    if len(matches) > 1:
+        if scope is not None and scope.shared():
+            raise ForwardSearchError(
+                "Ambiguous device name in this tenant.",
+                model_string="dcim.device",
+                context={"name": device_name},
+            )
         # NetBox Device.name is unique per site, not globally, so a duplicate
         # name (likelier once SNMP endpoints import as devices) raised straight
         # through here and failed the entire apply workload for the model.
         # Resolve deterministically to the earliest row instead and say so; the
         # by-name cache keeps this to one warning per duplicate name.
-        device = Device.objects.filter(name=device_name).order_by("pk").first()
         runner.logger.log_warning(
             f"Multiple NetBox devices share the name `{device_name}`; using the "
             f"earliest (id {device.pk}). Rows keyed to this name may attach to "
             "another site's device — consider renaming the duplicates.",
             obj=runner.sync,
         )
+    rules.admit(scope, device)
     remember_lookup_object(runner, device)
     return device
 
@@ -785,7 +931,7 @@ def lookup_device_by_name(runner, device_name):
 def lookup_interface(runner, device, interface_name):
     from dcim.models import Interface
 
-    from .interface_naming import canonical_interface_key
+    from ..ports.interface_naming import canonical_interface_key
 
     if device is None or not interface_name:
         return None
@@ -959,27 +1105,6 @@ def prime_dependency_lookup_caches(runner, model_string, rows):
     )
     summary["available"] = bool(summary["primed_target_count"])
     return summary
-
-
-DEPENDENCY_PARENT_DEVICE_FIELDS = {
-    "dcim.interface": ("device",),
-    "dcim.macaddress": ("device",),
-    "dcim.cable": ("device", "remote_device"),
-    "dcim.inventoryitem": ("device",),
-    "dcim.module": ("device",),
-    "dcim.virtualchassis": ("device",),
-    "extras.taggeditem": ("device",),
-    "ipam.fhrpgroup": ("device",),
-    "ipam.ipaddress": ("device",),
-    "netbox_peering_manager.peeringsession": ("device",),
-    "netbox_routing.bgpaddressfamily": ("device",),
-    "netbox_routing.bgppeer": ("device",),
-    "netbox_routing.bgppeeraddressfamily": ("device",),
-    "netbox_routing.ospfinstance": ("device",),
-    "netbox_routing.ospfinterface": ("device",),
-    "netbox_dlm.devicesoftware": ("name",),
-}
-DEPENDENCY_PARENT_DEVICE_MODELS = tuple(DEPENDENCY_PARENT_DEVICE_FIELDS)
 
 
 def _dependency_parent_row_identity(model_string, row):
@@ -1492,11 +1617,11 @@ def _prime_routing_policy_identity_cache(runner, model_string, rows):
     fixed for the preview and item 12 of the 2.9.5 plan fixed for `ipam.vlan`.
     Missing keys are marked too, so an absent parent costs nothing per row.
     """
-    from .sync_routing_policy import COMMUNITY_LIST_MODEL
-    from .sync_routing_policy import PREFIX_LIST_MODEL
-    from .sync_routing_policy import ROUTE_MAP_MODEL
-    from .sync_routing_policy import community_value
-    from .sync_routing_policy import policy_object_name
+    from ..ports.writer_constants import COMMUNITY_LIST_MODEL
+    from ..ports.writer_constants import PREFIX_LIST_MODEL
+    from ..ports.writer_constants import ROUTE_MAP_MODEL
+    from ..ports.writer_services import community_value
+    from ..ports.writer_services import policy_object_name
 
     parent_by_model = {
         PREFIX_LIST_MODEL: "PrefixList",
@@ -1520,9 +1645,9 @@ def _prime_routing_policy_identity_cache(runner, model_string, rows):
 
     if model_string == ROUTE_MAP_MODEL:
         # The lists each entry matches, so linking is a dictionary walk.
-        from .sync_routing_policy import parse_route_map_clauses
-        from .sync_routing_policy import prime_policy_link_objects
-        from .sync_routing_policy import route_map_link_names
+        from ..ports.writer_services import parse_route_map_clauses
+        from ..ports.writer_services import prime_policy_link_objects
+        from ..ports.writer_services import route_map_link_names
 
         wanted = {"prefixlist": set(), "communitylist": set()}
         for row in rows:
@@ -1899,7 +2024,22 @@ def _prime_device_cache(runner, device_names):
         return
     for chunk in _chunks(sorted(missing), DEPENDENCY_LOOKUP_PAIR_CHUNK_SIZE):
         found_names = set()
-        for device in Device.objects.filter(name__in=chunk):
+        # A VMware host is never cached: it would then resolve by name.
+        devices = list(
+            devices_by_name_excluding_vmware_hosts(
+                Device.objects.filter(name__in=chunk)
+            )
+        )
+        rules = tenant_scope.get()
+        scope = rules.scope_of(runner)
+        if scope is not None and scope.shared():
+            # Found on any tenant is not "missing": the lookup decides.
+            found_names.update(d.name for d in devices)
+            mine = [d for d in devices if d.tenant_id == scope.tenant_id]
+            counts = Counter(d.name for d in mine)
+            # An ambiguous name is left to the lookup, which refuses it.
+            devices = [d for d in mine if counts[d.name] == 1]
+        for device in devices:
             remember_lookup_object(runner, device)
             found_names.add(device.name)
         runner._missing_device_by_name_cache.update(set(chunk) - found_names)
@@ -2048,7 +2188,10 @@ def _prime_fhrp_group_cache(runner, fhrp_group_keys):
     for protocol, groups in requested_by_protocol.items():
         for chunk in _chunks(sorted(groups.keys()), DEPENDENCY_LOOKUP_PAIR_CHUNK_SIZE):
             query = Q(protocol=protocol, group_id__in=chunk)
-            for obj in FHRPGroup.objects.filter(query):
+            rules = tenant_scope.get()
+            for obj in rules.visible(
+                rules.scope_of(runner), FHRPGroup.objects.filter(query)
+            ):
                 key = (str(obj.protocol).strip().lower(), obj.group_id, obj.name)
                 if key not in requested_keys:
                     continue

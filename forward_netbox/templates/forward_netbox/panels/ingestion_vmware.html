@@ -1,0 +1,16 @@
+{% load i18n %}
+{% if vmware_figures %}
+  <div class="card">
+    <h5 class="card-header">{% trans "VMware" %}</h5>
+    <div class="card-body">
+      <table class="table table-hover attr-table">
+        {% for label, value in vmware_figures.items %}
+          <tr>
+            <th scope="row">{{ label }}</th>
+            <td>{{ value }}</td>
+          </tr>
+        {% endfor %}
+      </table>
+    </div>
+  </div>
+{% endif %}

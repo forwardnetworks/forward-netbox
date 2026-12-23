@@ -11,12 +11,12 @@ from rq.timeouts import JobTimeoutException
 from ..choices import FORWARD_OPTIONAL_MODELS
 from ..choices import FORWARD_SUPPORTED_MODELS
 from ..exceptions import ForwardQueryError
-from .forward_api import get_committed_nqe_query
-from .forward_api import get_nqe_query_history
-from .forward_api import get_nqe_repository_query_index
+from ..ports.forward_api import get_committed_nqe_query
+from ..ports.forward_api import get_nqe_query_history
+from ..ports.forward_api import get_nqe_repository_query_index
+from ..ports.plugin_integrations import iter_integrations
 from .model_contracts import architecture_default_coalesce_fields_for_model
 from .model_contracts import architecture_fetch_contract_for_model
-from .plugin_integrations.registry import OPTIONAL_PLUGIN_INTEGRATIONS
 from .query_execution_contract import declared_query_parameters
 from .query_execution_contract import query_source_sha256
 from .query_execution_contract import SITE_RULES_PARAMETER_NAME
@@ -272,6 +272,9 @@ SITE_NAMING_QUERY_FILES = frozenset(
         "forward_devices.nqe",
         "forward_devices_with_netbox_aliases.nqe",
         "forward_vlans.nqe",
+        # Not a map: the VMware step runs it with the source's rules so an ESXi
+        # host device lands at the site the device sync gives its switch rows.
+        "forward_vmware_hosts.nqe",
     }
 )
 LEGACY_SAFE_PARAMETER_DEFAULTS = {
@@ -346,29 +349,6 @@ def read_builtin_query_source(filename: str) -> str:
 
 def read_compiled_builtin_query_source(filename: str) -> str:
     return _read_query(filename)
-
-
-def builtin_query_source_filenames(filename: str) -> tuple[str, ...]:
-    ordered_filenames = []
-    seen_paths = set()
-
-    def visit(path: Path):
-        resolved_path = path.resolve()
-        if resolved_path in seen_paths:
-            return
-        seen_paths.add(resolved_path)
-        source = resolved_path.read_text(encoding="utf-8").strip()
-        for line in source.splitlines():
-            match = LOCAL_IMPORT_RE.match(line)
-            if not match:
-                continue
-            import_path = _resolve_local_import(resolved_path, match.group(1))
-            if import_path is not None:
-                visit(import_path)
-        ordered_filenames.append(resolved_path.name)
-
-    visit(QUERY_DIR / filename)
-    return tuple(ordered_filenames)
 
 
 def _resolve_local_import(base_path: Path, import_target: str) -> Path | None:
@@ -823,6 +803,28 @@ BUILTIN_OPTIONAL_QUERY_MAPS = [
         "filename": "forward_aci_static_port_bindings.nqe",
         "enabled": False,
     },
+    # The opt-in VMware sync. Seeded enabled because the source's `sync_vmware`
+    # switch is the opt-in: with it off, none of these is ever executed. The VM
+    # interface map reads the virtual machine query, whose rows are one per NIC.
+    # The ESXi hosts query is not a map; the VMware step runs it itself.
+    {
+        "model_string": "virtualization.cluster",
+        "name": "Forward VMware Clusters",
+        "filename": "forward_vmware_clusters.nqe",
+        "enabled": True,
+    },
+    {
+        "model_string": "virtualization.virtualmachine",
+        "name": "Forward VMware Virtual Machines",
+        "filename": "forward_vmware_virtual_machines.nqe",
+        "enabled": True,
+    },
+    {
+        "model_string": "virtualization.vminterface",
+        "name": "Forward VMware VM Interfaces",
+        "filename": "forward_vmware_virtual_machines.nqe",
+        "enabled": True,
+    },
 ]
 
 BUILTIN_SEEDED_QUERY_MAPS = [
@@ -957,7 +959,7 @@ def builtin_query_contract_summary(model_strings=None) -> dict[str, Any]:
 
 def optional_plugin_query_contract_summary(model_strings=None) -> dict[str, Any]:
     summary = {}
-    for integration in OPTIONAL_PLUGIN_INTEGRATIONS:
+    for integration in iter_integrations():
         integration_query_defaults = [
             query_default
             for query_default in BUILTIN_OPTIONAL_QUERY_MAPS
@@ -2084,11 +2086,3 @@ for query_default in BUILTIN_QUERY_MAPS:
     BUILTIN_QUERY_SPECS[query_default["model_string"]].append(
         _build_builtin_query_spec(query_default)
     )
-
-
-def describe_builtin_queries() -> list[str]:
-    return [
-        f"{model_string}: bundled raw query ({spec.query_name})"
-        for model_string, specs in BUILTIN_QUERY_SPECS.items()
-        for spec in specs
-    ]
