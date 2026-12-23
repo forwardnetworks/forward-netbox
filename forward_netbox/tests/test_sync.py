@@ -50,6 +50,8 @@ from forward_netbox.models import ForwardNQEMap
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.signals import seed_builtin_nqe_maps
+from forward_netbox.tests.tenancy_fixtures import default_tenant
+from forward_netbox.utilities import tenant_scope
 from forward_netbox.utilities.apply_engine import ADAPTER_MODELS_WITHOUT_BLOCKER
 from forward_netbox.utilities.apply_engine import ADAPTER_REQUIRED_MODELS
 from forward_netbox.utilities.apply_engine import apply_engine_decision_for
@@ -98,6 +100,7 @@ from forward_netbox.utilities.sync_primitives import get_unique_or_raise
 from forward_netbox.utilities.sync_primitives import prime_dependency_lookup_caches
 from forward_netbox.utilities.sync_routing_impl import lookup_ipaddress_by_host
 from forward_netbox.utilities.sync_routing_impl import lookup_routing_interface_name
+from forward_netbox.utilities.tenant_scope import scope_of
 from forward_netbox.utilities.validation import ForwardValidationRunner
 
 
@@ -596,6 +599,7 @@ class ForwardSyncRunnerTest(TestCase):
                 self.addCleanup(patcher.stop)
 
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-1",
             type="saas",
             url="https://fwd.app",
@@ -617,6 +621,8 @@ class ForwardSyncRunnerTest(TestCase):
                 "enable_bulk_orm": False,
             },
         )
+        # Rows made here stand for rows an earlier run wrote, so they carry the tenant.
+        self.enterContext(tenant_scope.active(self.sync))
 
     def _verified_site_diff_spec(self):
         source = """
@@ -976,6 +982,7 @@ select {name: site.name, slug: site.name}
             sync=self.sync, ingestion=None, client=None, logger_=Mock()
         )
 
+        scope_of(runner).shared()  # one tenant read per run, not per batch
         with CaptureQueriesContext(connection) as queries:
             summary = prime_dependency_lookup_caches(
                 runner,
@@ -1002,6 +1009,7 @@ select {name: site.name, slug: site.name}
             sync=self.sync, ingestion=None, client=None, logger_=Mock()
         )
 
+        scope_of(runner).shared()  # one tenant read per run, not per batch
         with CaptureQueriesContext(connection) as prime_queries:
             prime_dependency_lookup_caches(
                 runner,
@@ -1022,6 +1030,7 @@ select {name: site.name, slug: site.name}
             sync=self.sync, ingestion=None, client=None, logger_=Mock()
         )
 
+        scope_of(runner).shared()  # one tenant read per run, not per batch
         with CaptureQueriesContext(connection) as queries:
             prime_dependency_lookup_caches(
                 runner,
@@ -1471,6 +1480,7 @@ select {name: site.name, slug: site.name}
             sync=self.sync, ingestion=None, client=None, logger_=Mock()
         )
 
+        scope_of(runner).shared()  # one tenant read per run, not per batch
         with CaptureQueriesContext(connection) as queries:
             prime_dependency_lookup_caches(
                 runner,
@@ -1506,6 +1516,7 @@ select {name: site.name, slug: site.name}
             sync=self.sync, ingestion=None, client=None, logger_=Mock()
         )
 
+        scope_of(runner).shared()  # one tenant read per run, not per batch
         with CaptureQueriesContext(connection) as queries:
             prime_dependency_lookup_caches(
                 runner,
@@ -1536,6 +1547,7 @@ select {name: site.name, slug: site.name}
             sync=self.sync, ingestion=None, client=None, logger_=Mock()
         )
 
+        scope_of(runner).shared()  # one tenant read per run, not per batch
         with CaptureQueriesContext(connection) as queries:
             prime_dependency_lookup_caches(
                 runner,
@@ -1739,6 +1751,7 @@ select {name: site.name, slug: site.name}
             sync=self.sync, ingestion=None, client=None, logger_=Mock()
         )
 
+        scope_of(runner).shared()  # one tenant read per run, not per batch
         with CaptureQueriesContext(connection) as queries:
             prime_dependency_lookup_caches(
                 runner,
@@ -8724,6 +8737,7 @@ select {device: value, name: value}
 class ForwardApplyEngineParityTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="parity-source",
             type="saas",
             url="https://fwd.app",
@@ -8742,6 +8756,8 @@ class ForwardApplyEngineParityTest(TestCase):
                 "enable_bulk_orm": True,
             },
         )
+        # Rows made here stand for rows an earlier run wrote, so they carry the tenant.
+        self.enterContext(tenant_scope.active(self.sync))
 
     def _runner(self, *, ingestion=None):
         return ForwardSyncRunner(
@@ -9788,6 +9804,7 @@ class QueryParameterContractTest(TestCase):
 
     def test_query_fetch_escapes_tag_scope_literals_in_scoped_query(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="tag-scope-source",
             type="saas",
             url="https://fwd.app",

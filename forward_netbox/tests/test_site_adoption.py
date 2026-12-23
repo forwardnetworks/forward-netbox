@@ -17,6 +17,7 @@ from forward_netbox.exceptions import ForwardDependencySkipError
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_simple_models
 from forward_netbox.utilities.apply_engine_bulk import (
     CREATE_ONLY_UPDATE_FIELDS_BY_MODEL,
@@ -29,6 +30,7 @@ from forward_netbox.utilities.sync_core_models import delete_dcim_site
 class _Base(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="adopt-src",
             type="saas",
             url="https://fwd.app",

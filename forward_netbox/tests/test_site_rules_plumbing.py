@@ -13,6 +13,7 @@ from forward_netbox.exceptions import ForwardClientError
 from forward_netbox.exceptions import ForwardQueryError
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities import query_registry
 from forward_netbox.utilities.query_fetch_execution import ForwardQueryContext
 from forward_netbox.utilities.query_fetch_execution import ForwardQueryFetcher
@@ -25,6 +26,8 @@ SITE_NAMING_MAPS = (
     "forward_devices_with_netbox_aliases",
     "forward_vlans",
     "forward_locations",
+    # Not a map; the VMware step runs it with the rules.
+    "forward_vmware_hosts",
 )
 RULES = normalize_site_rules(
     [
@@ -72,6 +75,7 @@ class RegistryDefaultsTest(SimpleTestCase):
 class _SourceCase(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="rules-source",
             type="saas",
             url="https://fwd.app",

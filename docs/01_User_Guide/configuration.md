@@ -645,6 +645,200 @@ controls whether endpoint rows must carry the source include tags. Exclude tags
 always apply. CIMC management endpoints are excluded from standalone device
 import so parent-server inventory remains authoritative.
 
+`Sync VMware Hosts, Clusters and Virtual Machines` (`sync_vmware`) defaults off.
+When on, each sync run reads three NQE maps together (`Forward VMware Clusters`,
+`Forward VMware Virtual Machines`, `Forward VMware VM Interfaces`) plus the
+bundled ESXi hosts query, and stages the result in the sync branch like any
+other model:
+
+- **Clusters** (`virtualization.cluster`): one per vCenter, of cluster type
+  `VMware vCenter` (created if missing).
+- **Virtual machines** (`virtualization.virtualmachine`): one per name Forward
+  reports, merged across its NICs, in its vCenter's cluster. NetBox needs a
+  cluster (or a site) for it. When its ESXi rows are named with a vCenter
+  prefix (below), that vCenter is its cluster, however many vCenters the result
+  holds; with no prefix on its own rows, it takes its host's vCenter when that
+  host is prefixed on another row. Otherwise Forward does not say which vCenter it belongs to, and it is
+  created only when the result holds exactly one vCenter; with none or two or
+  more, it is counted and not created. A virtual machine row without a name is
+  counted and skipped.
+- **VM interfaces** (`virtualization.vminterface`): one per virtual machine and
+  MAC, named `nic-<mac>` (the MAC without separators, lowercase), because Forward
+  gives no interface name. The MAC is set as the interface's primary MAC, and
+  the addresses Forward reports are assigned to it as host addresses in the
+  global table, the way the other adapters assign interface addresses, but an
+  address another object already holds is never moved: it is counted as held.
+- **ESXi hosts** (`dcim.device`): one device per physical host, named by its
+  longest host name that extends the one its rows use
+  (`system.hostNames`, for example `esx1.netlab` from `esx1` and
+  `esx1.netlab`). Forward reports one row per host and virtual
+  switch, named `<host>_<switch>` or `<vcenter>_<host>_<switch>`, where
+  `<vcenter>` is exactly the name of a vCenter row and `<host>` one of the
+  host names; names are never split on `_`, and a row that fits no reading, or
+  two readings naming different vCenters, is counted as unmatched and never
+  guessed. The device sync's per-switch devices are left as they are. The host
+  is placed at the site the device sync derives for its switch rows, site
+  rules included, with device type `VMware ESXi Host` and role `Hypervisor`. It
+  joins the vCenter its rows' prefix names; a host with no prefixed row joins
+  the vCenter's cluster only when there is exactly one vCenter, and a host
+  prefixed by two vCenters joins none. While any ESXi row is unmatched, no host
+  is removed. A virtual machine names its host when all its rows sit on that
+  host. A device with the host's name that a person or another path created is
+  held and counted, never written; a host whose rows disagree on the site is
+  held and counted. Hosts ride on the `virtualization.cluster` model: turning
+  that model off for the sync turns the hosts off too.
+
+Forward holds no CPU, memory, disk, platform or power state, so those fields are
+never written and never guessed from a name; a new virtual machine takes
+NetBox's default status.
+
+Ownership is two tags: `forward-vmware` and the sync's own
+`forward-vmware-sync-<sync id>`. A sync tags what it creates with both, and
+updates or removes only objects carrying both, so two syncs with VMware on never
+change each other's objects. A cluster, host, virtual machine or interface with
+the same name that a person or another sync made is left alone and counted as
+held; add both tags to hand it to a sync.
+
+Removals happen only for the sync's own objects that Forward no longer reports,
+and only from a measured result: every VMware query answered, and every VMware
+row came from a device Forward collected completely in that snapshot. One
+vCenter, ESXi or VM row from a device that was not collected completely stops
+every VMware removal in that run. An empty result removes nothing, and a removal
+of at least 20 objects that is more than 30% of what the sync owns of that kind
+is refused, as for the plugin's other removals. Nothing is removed while the
+switch is off or after it is turned off. A virtual machine Forward still reports
+but cannot place in a cluster is not removed. When a vCenter's row is missing
+from a run, nothing in its cluster is removed (its virtual machines, their
+interfaces, its hosts, the cluster itself) and the card counts what was held:
+a vCenter out of collection, renamed or replaced looks the same, so a run never
+removes a cluster; remove an old one by hand. Nothing in that cluster is
+moved to another vCenter either, even when it is the one vCenter left; the
+card counts those as moves held. A held host is left as it is (site and role
+included); a held virtual machine stays in its cluster but still gets the
+interfaces and addresses Forward reports for it. While any vCenter is missing,
+a host or virtual machine in no cluster is also kept from removal, since it may
+belong to the missing vCenter; that is a removal hold only, so such a host can
+still join the one vCenter left. The brake on interfaces counts only interfaces the run could
+remove or still sees: not those of a held vCenter or of a virtual machine that
+is gone. A vCenter that is present but reports no virtual machines is a real
+result: the empty-result check is per kind of object, so with several
+vCenters one vCenter's virtual machines can be removed while another still
+reports some, subject to the same brake (which applies only from 20 objects).
+An interface of a virtual machine Forward no longer reports goes with the
+virtual machine, or stays with it when the virtual machine is kept; the card
+counts interfaces removed with their virtual machine.
+
+A cluster, host, virtual machine or interface is kept when anything a person
+added points at it: a tag, a journal entry, a contact, an image, a disk, a
+service, an FHRP, tunnel or L2VPN termination, a cable, an interface, a config
+context scoped to it, or any other relation. A virtual machine is kept when one
+of its interfaces holds such an object, and so is an interface when an address
+or MAC the sync made on it has one (a journal entry, a tag, a service using the
+address, another address's NAT inside, a device's primary IP). An interface
+holding its virtual machine's primary IP is not removed on its own. An address
+or MAC a person made on a removed interface is unassigned and kept. An existing
+unassigned address the sync did not make is never assigned to a virtual
+machine; it is counted as held. This is checked when the run stages the
+delete in its branch, not again at merge: with auto-merge off, review the
+deletes in the branch before merging.
+
+The plugin's scope reconciliation, device prunes and identity audit leave
+devices tagged `forward-vmware` alone, and the device sync holds a Forward
+device row (an SNMP endpoint, for example) whose name matches a VMware host
+instead of writing or removing the host.
+
+A VMware appliance that is not a vCenter (an NSX manager, for example) counts
+as a second vCenter. Then no host or virtual machine without a vCenter prefix
+on its rows joins a cluster, nothing is placed wrongly, and an empty cluster is
+made for the appliance. Hosts and virtual machines whose rows carry the prefix
+keep their vCenter.
+
+The ingestion page shows a **VMware** card with the run's counts (virtual
+machines in Forward, unnamed rows skipped, virtual machines not created for want
+of a single vCenter, objects held because a person or another sync made them,
+addresses held (another object's, or unassigned and not the sync's), rows from
+devices not fully collected, refused removals, removals and moves held
+because their vCenter is not in the run, creates and removals); the support
+bundle carries the same figures under the same labels (`latest_ingestion.vmware`). This was checked on
+recorded row shapes from one lab, not against a live vCenter.
+
+Forward has no model for OpenShift yet, so it is not synced and there is no
+setting for it. Kubernetes is covered by its own section.
+
+### Kubernetes nodes and clusters
+
+**Pods are never devices.** Forward's Kubernetes collector reports every pod as
+a device (vendor UNKNOWN, device type OTHER, exactly two interfaces,
+`node_port` and `containers_port`). Every shipped device-keyed query returns a
+`kubernetes_pod` column, and the plugin skips a flagged row on every apply path
+and counts it as "Kubernetes pod": a pod device, its interfaces, addresses and
+MACs, a node's pod-link interface (named `<namespace>_<pod>` and linked to the
+pod's `node_port`) and anything on it. The catalogue queries (sites,
+manufacturers, roles, platforms, device types, DLM catalogues, VLANs, VRFs,
+prefixes, OSPF areas) leave pods and pod links out, so a container image never
+becomes a device type. A flagged row is still fetched, so row counts, the
+row-shrink guard and every removal path see it as present: pod devices an
+earlier sync made are kept, never removed by a sync. Scope Reconciliation
+counts the pods Forward lists as **Kubernetes pods (not synced)**, not as
+missing. This holds with the setting below on or off. A published query copy
+older than the shipped one has no `kubernetes_pod` column, so its rows are
+applied as before; run **Publish Bundled Queries** after upgrading.
+
+`Sync Kubernetes Nodes and Clusters` (`sync_kubernetes`) defaults off. When on,
+each ordinary sync run:
+
+- runs the bundled `forward_kubernetes_nodes.nqe` once, unsharded (not a map).
+  A node is a device with pod links to returned pod devices; Forward names a
+  node `<cp>_<node>` and a pod `<cp>_<namespace>_<pod>`, where `<cp>` is the
+  control-plane source's name. A node whose links name two control planes is
+  left unmatched;
+- puts each recognised node device in a cluster named `<cp>` of type
+  `Kubernetes`, with the role `Kubernetes control plane` or `Kubernetes worker`
+  from its Node labels. No role is guessed when the labels cannot be read;
+- reads three files Forward generates for each node through the device files
+  API, pinned to the run's snapshot: `k8s_cni_config.gen`,
+  `k8s_cni_node_overlay.gen` and `k8s_cni_services_table.gen`. From them it
+  writes a VRF `k8s-<cp>`, each node's pod block as a prefix in it, and each
+  service's cluster and load-balancer IPs as addresses in it. A load-balancer
+  IP equal to a node's own address is counted, not created.
+
+These files are Forward's generated internal tables. They are not a documented
+or stable schema, and the plugin does not treat them as an API: anything that
+cannot be read or parsed is counted, the enrichment that depends on it is
+unmeasured, and nothing is removed because of it. A failed read never fails
+the run. Reading them is a stopgap until Forward has a Kubernetes NQE model;
+the plugin will move to that model when it exists. This was checked against
+the Skyforge Kubernetes lab collection (a k3s cluster) and recorded row shapes,
+not a production cluster.
+
+Ownership is two tags, as for VMware: `forward-kubernetes` and the sync's own
+`forward-kubernetes-sync-<sync id>`. Only objects carrying both are updated or
+removed. A cluster, VRF, prefix or address a person or another sync made under
+the same name is held and counted. A node device a person placed in a cluster
+is held. On a node carrying both tags the Kubernetes step owns `cluster` and
+`role`; the device sync leaves the role alone there.
+
+Removals: only this sync's own prefixes and addresses, only from a cluster
+recognised this run with every node collected and every file read, behind the
+same brakes as the other removal paths (an empty result removes nothing; at
+least 20 removals that are more than 30% of a cluster's prefixes or addresses
+the sync owns are refused; each cluster is braked on its own, and what
+passes is braked again over everything the sync owns in measured clusters).
+An object a person attached something to (a journal entry, a tag, a service) is
+held. A run never removes a cluster, a VRF, the cluster type or a node's
+cluster, and a node no recognised node names this run keeps its cluster and
+role. A node device the step placed carries `forward-kubernetes`, so no sync,
+Prune orphans or stale-row cleanup removes it, even after the node leaves the
+cluster: delete a decommissioned node by hand.
+
+The ingestion page shows a **Kubernetes** card with the run's counts and
+sentences (nodes recognised and not seen, held objects, load-balancer addresses
+on a node address, file failures, unmeasured parts, removals held, and whether
+published queries are older than the shipped ones); the support bundle carries
+the same figures under the same labels (`latest_ingestion.kubernetes`). No
+Kubernetes services, pods or virtual machines are created, and no service
+range is derived.
+
 ### Golden-config checks with NetBox Validity
 
 `netbox-validity` is a supported optional integration, and the only one this

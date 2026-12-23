@@ -16,6 +16,7 @@ from django.test import TestCase
 from forward_netbox.choices import FORWARD_DLM_MODELS
 from forward_netbox.choices import FORWARD_OPTIONAL_MODELS
 from forward_netbox.choices import FORWARD_SUPPORTED_MODELS
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.branch_budget import APPLY_DEPENDENCY_MODEL_ORDER
 from forward_netbox.utilities.plugin_integrations.registry import DLM_INTEGRATION
 from forward_netbox.utilities.plugin_integrations.registry import (
@@ -625,6 +626,7 @@ class DlmInstalledPluginAssociationTest(TestCase):
         from forward_netbox.utilities.sync_reporting import apply_model_rows
 
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="cimc-skip-source",
             type="saas",
             url="https://forward.example.test",
@@ -912,6 +914,7 @@ class DependencySkipIssueRollupTest(TestCase):
         from forward_netbox.utilities.sync_reporting import record_issue
 
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="rollup-src",
             type="saas",
             url="https://fwd.app",
@@ -1004,6 +1007,7 @@ class DependencySkipIssueRollupTest(TestCase):
         from forward_netbox.utilities.sync_reporting import record_issue
 
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="rollup-src2",
             type="saas",
             url="https://fwd.app",

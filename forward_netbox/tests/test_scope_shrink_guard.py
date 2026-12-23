@@ -9,6 +9,7 @@ from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.scope_reconciliation import EmptyForwardScopeError
 from forward_netbox.utilities.scope_reconciliation import prune_orphan_devices
 from forward_netbox.utilities.scope_reconciliation import (
@@ -37,6 +38,7 @@ def _report(*, orphans, previously_managed, tagged=("kept-1",)):
 class ScopeShrinkGuardTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="shrink-src",
             type="saas",
             url="https://fwd.app",

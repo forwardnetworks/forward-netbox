@@ -12,6 +12,7 @@ from extras.models import Tag
 from ipam.models import IPAddress
 from ipam.models import VRF
 
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.tests.test_unassigned_ip_bundle import BgpPeerFixture
 from forward_netbox.tests.test_unassigned_ip_bundle import NETBOX_ROUTING_INSTALLED
 from forward_netbox.utilities.bgp_neighbour_ips import BGP_NEIGHBOUR_TAG_SLUG
@@ -182,6 +183,7 @@ class TagButtonTest(BgpPeerFixture, TestCase):
         from forward_netbox.models import ForwardSync
 
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="btn-bgp-src",
             type="saas",
             url="https://fwd.app",
@@ -214,6 +216,7 @@ class TagButtonTest(BgpPeerFixture, TestCase):
             # Both: the click changes addresses, and NetBox reaches the sync by
             # the same action.
             grant(user, ForwardSync, "change")
+            grant(user, ForwardSync, "run")
             grant(user, IPAddress, "change")
         self.client.force_login(user)
         return user

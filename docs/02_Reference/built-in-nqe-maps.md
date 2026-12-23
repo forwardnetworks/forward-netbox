@@ -1522,6 +1522,40 @@ forward_netbox/queries/forward_routing_import_diagnostics.nqe
 
 For routing maps on large datasets, publish the NQE into the Forward NQE library and bulk bind the NetBox maps to the committed repository query paths. The first successful run establishes a full baseline; later `latestProcessed` runs can use Forward NQE diffs when every enabled map for the model is backed by a repository path or direct query ID.
 
+## Forward VMware Clusters
+
+- `NetBox Model`: `virtualization.cluster`
+- Expected fields: `name`, `vendor`, `os`
+- Query file: [`forward_vmware_clusters.nqe`](https://github.com/forwardnetworks/forward-netbox/blob/main/forward_netbox/queries/forward_vmware_clusters.nqe)
+- Enabled: enabled, but executed only when the source's `sync_vmware` switch is on
+- Stability: supported; checked on recorded row shapes from one lab, not a live vCenter
+
+One row per VMware device that is not an ESXi switch row: the vCenter. Forward holds no cluster object, so the plugin makes one cluster per vCenter, of cluster type `VMware vCenter`, tagged `forward-vmware`.
+
+## Forward VMware Virtual Machines
+
+- `NetBox Model`: `virtualization.virtualmachine`
+- Expected fields: `device`, `name`, `macAddress`, `addresses`
+- Query file: [`forward_vmware_virtual_machines.nqe`](https://github.com/forwardnetworks/forward-netbox/blob/main/forward_netbox/queries/forward_vmware_virtual_machines.nqe)
+- Enabled: enabled, but executed only when the source's `sync_vmware` switch is on
+- Stability: supported; checked on recorded row shapes from one lab, not a live vCenter
+
+Host rows on ESXi switch rows, one per NIC. The plugin merges them into one virtual machine per name and places it in the cluster of the vCenter its ESXi rows' `<vcenter>_` prefix names (or, with no prefix on its own rows, its host's prefixed vCenter), or else in the vCenter's cluster only when the result holds exactly one vCenter; otherwise it counts the virtual machine and creates none. Rows without a name are counted and skipped. Only the name and the cluster are written.
+
+## Forward VMware VM Interfaces
+
+- `NetBox Model`: `virtualization.vminterface`
+- Expected fields: `device`, `name`, `macAddress`, `addresses`
+- Query file: [`forward_vmware_virtual_machines.nqe`](https://github.com/forwardnetworks/forward-netbox/blob/main/forward_netbox/queries/forward_vmware_virtual_machines.nqe) (the same query; its rows are one per NIC, and it is executed once)
+- Enabled: enabled, but executed only when the source's `sync_vmware` switch is on
+- Stability: supported; checked on recorded row shapes from one lab, not a live vCenter
+
+One interface per virtual machine and MAC, named `nic-<mac>` (the MAC without separators, lowercase). The MAC becomes the interface's primary MAC; the row's addresses are assigned to it as global host addresses unless another object already holds one, which is counted and never moved.
+
+These three maps are read together in one step, not one map at a time, because a virtual machine's cluster depends on how many vCenters the whole result holds. The bundled ESXi hosts query (`forward_vmware_hosts.nqe`) runs in the same step with the source's site rules and is not a map; it returns each ESXi row's host names and the site the device sync derives for it, and the plugin makes one `dcim.device` per physical host (role `Hypervisor`, device type `VMware ESXi Host`) in the vCenter's cluster when there is exactly one. A failure of that query fails the whole VMware step. Each query also returns `collected` (the device's snapshot result is completed); any row that is not collected stops every VMware removal in that run. Writes, updates and removals touch only objects carrying `forward-vmware` and the sync's own `forward-vmware-sync-<id>` tag; see [Configuration](../01_User_Guide/configuration.md).
+
+**Kubernetes pods.** Every shipped device-keyed query selects a boolean `kubernetes_pod` column from the shared tests `isKubernetesPod` and `isKubernetesPodLink` in `netbox_utilities.nqe`; the plugin skips flagged rows when applying and never filters them out of a fetch. Endpoint branches select `false`. The catalogue queries (`forward_locations`, `forward_device_vendors`, `forward_device_types`, `forward_platforms`, `forward_device_models`, `forward_device_models_with_netbox_aliases`, `forward_dlm_software_versions`, `forward_dlm_hardware_notices`, `forward_dlm_hardware_notices_with_netbox_aliases`, `forward_vlans`, `forward_vrfs`, `forward_prefixes_ipv4`, `forward_prefixes_ipv6`, `forward_ospf_areas`) leave pods and pod-link interfaces out with a `where` instead. The bundled `forward_kubernetes_nodes.nqe` is not a map: with the source's `sync_kubernetes` switch on it runs once per sync, unsharded, and returns a `pod` row per pod device and a `link` row per pod-link interface of any other device of the same shape, with `collected`; see [Configuration](../01_User_Guide/configuration.md#kubernetes-nodes-and-clusters).
+
 ## Important Caveats
 
 - `dcim.inventoryitem` remains the default best-fit path for generic components.

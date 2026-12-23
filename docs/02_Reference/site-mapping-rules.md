@@ -89,13 +89,99 @@ them.
 
 - The sync never renames a site it matched, and never deletes a site another system
   created or one that something still references.
-- The sites a move empties, and the VLANs left on them, stay in NetBox. After the move,
-  **Prune orphans** (dry run first) removes the empty sites.
+- The sites a move empties stay in NetBox, with what still points at them. See
+  "Objects that do not follow a move" and "Empty an old site" below.
 - Changing the rules is a change of scope: the first sync after takes a full pass
   rather than an incremental one.
 - Removing every rule puts devices back at their Forward location on the next sync.
 - Two Forward sources that cover the same devices with different rules would move
   them back and forth on every run. Give a device one source.
+
+## Objects that do not follow a move
+
+A device moves to its new site. These do not follow it, and stay on the old site:
+
+- **VLANs.** A VLAN is identified by its site and number, so the new site gets its own
+  VLANs and the old ones stay.
+- **Prefixes.** The sync writes a prefix's network, VRF and status only. It never moves
+  a prefix or changes the site or VLAN a prefix points at; someone or something else set
+  those.
+- **Locations, racks, VLAN groups and change-policy rules** that name the old site.
+- **Config contexts and change-validation policies** scoped to the old site. Deleting
+  the site would take it out of their scope, and a scope left with no site applies to
+  everything.
+- **Journal entries, contacts, images, bookmarks and other records people attach** to
+  the old site.
+
+An old site cannot be deleted while any of these still points at it. Its change
+history, its tags and NetBox's search index entries do not keep it.
+
+## Empty an old site
+
+1. Read the report of what a move left behind. It lists, for each site the newest stored
+   Forward report does not name (the page says as of when), everything that still
+   points at it, by kind, with a count and a link. The support bundle carries the same
+   figures under the same labels. A site counts as named when the sync's device map
+   puts a device there or a device's Forward location has its slug (as the sync makes
+   it: lowercase, `&` as "and", every other run of characters outside a-z and 0-9 as
+   one dash). These are the same sites **Prune orphans** keeps. A site that holds any
+   NetBox device is still listed, with its devices, but nothing on it is ever removed,
+   whatever Forward says (a device whose collection failed is not in the device map):
+   the preview shows its VLANs as kept because the site holds a device. That stored report is the newest **Scope Reconciliation**
+   result (Refresh on the Scope page, or the scope pass after a sync). A report stored
+   before 3.1 does not carry those site lists, and one made while the device map could
+   not be read from Forward is not trusted: the page then offers no site and asks you to
+   run Scope Reconciliation again.
+2. Press **Preview removable VLANs** and reload the page when the job finishes. The
+   preview runs as a job: it asks Forward for its complete result and lists the VLANs on
+   sites the newest stored Forward report leaves out. It offers only VLANs that a run of
+   this sync created, that the complete current Forward result no longer has, that
+   nothing in NetBox uses, and that your permissions let you delete. Every other VLAN
+   you may see is kept, and the list gives the reason. An incomplete or empty Forward
+   result offers nothing. A VLAN's search index entries, notifications, finished jobs,
+   tags and change history do not count as uses; a bookmark, a subscription, a journal
+   entry, a custom field that names it or a job still waiting to run does.
+3. Confirm. This queues a removal job for that preview. It deletes only VLANs the
+   preview listed that still pass every test at that moment: each is checked again,
+   with its row locked, just before it is deleted, so a VLAN that has begun to be used
+   since the preview, or whose site the stored Forward report names again, is kept with
+   its reason. Each delete is recorded in NetBox's change log under your name. The
+   removal is refused while a sync run or merge of this sync is queued or running, and
+   when a run of this sync finished merging after the preview: preview again. Both jobs
+   work in main, whatever branch you have selected. A sync run never starts them.
+   The removal job saves the list of VLANs it has deleted as it goes (every 25). If the
+   worker's job timeout (at least two hours) stops it, the job keeps that list, marks
+   itself `stopped: job_timeout`, and the rest are left in place: preview and confirm
+   again to continue.
+   The removal reads the complete Forward result and the stored report's sites once,
+   when the job starts. It is refused, deleting nothing, when a run of this sync
+   finished merging after the preview or after the stored scope report was made:
+   refresh Scope Reconciliation, preview and confirm again. If a run of this sync
+   starts, or one of its merges finishes, after the removal started, it deletes nothing
+   more: each VLAN not yet reached is kept with the reason that the sync ran after the
+   removal started. A VLAN whose site has gained a device is kept too. On a sync that
+   runs often, a preview goes stale at the next merge, so confirm soon after it.
+   On an estate first loaded by the fast baseline load, the VLANs that load wrote carry
+   no creation record (it writes in bulk, without NetBox's change log), so none of them
+   is ever removable: the preview keeps each with
+   the reason "no creation record". Remove those by hand once the report shows nothing
+   uses them.
+   Once a removal has acted on a preview (it finished, the job timeout stopped it, or it
+   is still running), the page marks the preview **Used by removal job #N**, links that
+   job, and no longer offers to delete its list: press **Preview removable VLANs** again
+   for what is left. A removal that was refused did not use the preview, and the button
+   stays.
+   The support bundle carries the last completed preview (with `used_by_removal` when a
+   removal used it), a preview still queued or running, and the last removal, under the page's labels: job ids, statuses, when each
+   was made, the counts listed and kept, split by site id and by reason, and what the
+   removal deleted, kept, refused or stopped on. No site or VLAN names.
+4. Change the prefixes, locations, racks, VLAN groups, change-policy rules, config
+   contexts, change-validation policies and records the report still lists by hand: the
+   action removes none of them and cuts no link.
+5. Run **Prune orphans** (dry run first). It uses the report's own check: it removes a
+   site once the report lists nothing for it, and keeps every site the report lists.
+   Prune computes Forward's sites live when it runs, while this page reads the stored
+   report, so the two can differ until you refresh Scope Reconciliation.
 
 ## If a sync stops
 

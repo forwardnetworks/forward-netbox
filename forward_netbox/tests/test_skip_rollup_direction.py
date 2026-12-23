@@ -17,6 +17,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardIngestionIssue
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.sync_reporting import dependency_skip_reason
 from forward_netbox.utilities.sync_reporting import emit_dependency_skip_issue_summary
 from forward_netbox.utilities.sync_reporting import record_issue
@@ -41,7 +42,11 @@ class _Logger:
 class SkipRollupDirectionTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
-            name="rollup-src", type="saas", url="https://fwd.app", status="ready"
+            tenant=default_tenant(),
+            name="rollup-src",
+            type="saas",
+            url="https://fwd.app",
+            status="ready",
         )
         sync = ForwardSync.objects.create(name="rollup-sync", source=source)
         self.ingestion = ForwardIngestion.objects.create(sync=sync, snapshot_id="s")

@@ -17,6 +17,7 @@ from django.test.utils import CaptureQueriesContext
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.sync import ForwardSyncRunner
 from forward_netbox.utilities.sync_reporting import STATIC_ROUTE_UNREADABLE_REASON
 from forward_netbox.utilities.sync_routing_static import (
@@ -124,6 +125,7 @@ class StaticRouteAdapterTest(TestCase):
         if not apps.is_installed("netbox_routing"):
             self.skipTest("netbox-routing optional plugin is not installed")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="sr-source",
             type="saas",
             url="https://fwd.app",

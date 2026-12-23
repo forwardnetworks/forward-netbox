@@ -22,6 +22,7 @@ from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.utilities.cleanup_checklist import cleanup_items
 from forward_netbox.utilities.cleanup_checklist import DELETES_AFTER_REVIEW
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 URLS = {"in_forward_not_in_scope": "/tagless/"}
 
@@ -29,6 +30,7 @@ URLS = {"in_forward_not_in_scope": "/tagless/"}
 class ScopePageSplitRowsTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="clarity-src",
             type="saas",
             url="https://fwd.app",

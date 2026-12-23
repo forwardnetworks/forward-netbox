@@ -4,6 +4,7 @@ from django.utils import timezone
 from forward_netbox.choices import ForwardSyncStatusChoices
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
 from forward_netbox.utilities.sync_state import get_display_parameters
 from forward_netbox.utilities.sync_state import set_model_change_density
@@ -13,6 +14,7 @@ from forward_netbox.utilities.sync_state import set_model_change_density_profile
 class ForwardSyncStateHelperTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-sync-state",
             type="saas",
             url="https://fwd.app",

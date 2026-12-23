@@ -10,6 +10,7 @@ from django.test import TestCase
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.snapshot_collection_health import scope_collection_counts
 from forward_netbox.utilities.snapshot_collection_health import scope_collection_finding
 from forward_netbox.utilities.snapshot_collection_health import scope_collection_reason
@@ -191,6 +192,7 @@ def _shrink_model_results(rows):
 class RunnerTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="scope-health-source",
             type="saas",
             url="https://fwd.app",

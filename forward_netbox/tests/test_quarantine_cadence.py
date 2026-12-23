@@ -5,12 +5,14 @@ from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.health import sync_health_summary
 
 
 class QuarantineCadenceTest(TestCase):
     def _sync(self, *, interval=None, **parameters):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name=f"cadence-src-{interval}",
             type="saas",
             url="https://fwd.app",

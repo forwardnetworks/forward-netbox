@@ -17,6 +17,7 @@ from forward_netbox.choices import ForwardSyncStatusChoices
 from forward_netbox.jobs import sync_forwardsync
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 T_END = datetime(2026, 8, 1, 12, 0, 0, tzinfo=dt_timezone.utc)
 T_STARTED = T_END - timedelta(minutes=45)
@@ -29,6 +30,7 @@ class SyncRescheduleAnchorTest(TestCase):
 
         cls.user = get_user_model().objects.create_user(username="pin-user")
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="pin-src",
             type="saas",
             url="https://fwd.app",

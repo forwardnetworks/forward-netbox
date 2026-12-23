@@ -132,12 +132,13 @@ class FastBaselineRuntimeTupleTest(SimpleTestCase):
         - an optional plugin's version (the thing customers change under us)
         and whether an UNEXPECTED app is present - and both must fail closed.
         """
+        from forward_netbox import NetboxForwardConfig
         from forward_netbox.utilities import fast_baseline
 
         tuple_ = {
             "netbox": netbox,
             "branching": "1.2.3",
-            "forward_netbox": fast_baseline.forward_config.version,
+            "forward_netbox": NetboxForwardConfig.version,
             "optional_plugins": (
                 {
                     "netbox-dlm": "0.10.0",

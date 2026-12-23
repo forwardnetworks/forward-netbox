@@ -18,6 +18,7 @@ def _load_sensitive_utilities():
     from scripts.sensitive_content import load_sensitive_patterns
     from scripts.sensitive_content import protected_history_range
     from scripts.sensitive_content import require_environment_patterns
+    from scripts.sensitive_content import require_local_patterns
     from scripts.sensitive_content import scan_commit_history
     from scripts.sensitive_content import scan_file
     from scripts.sensitive_content import scan_git_tree
@@ -29,6 +30,7 @@ def _load_sensitive_utilities():
         "format_finding": format_finding,
         "load_binary_allowlist": load_binary_allowlist,
         "load_sensitive_patterns": load_sensitive_patterns,
+        "require_local_patterns": require_local_patterns,
         "protected_history_range": protected_history_range,
         "require_environment_patterns": require_environment_patterns,
         "scan_commit_history": scan_commit_history,
@@ -113,6 +115,7 @@ def main() -> int:
     utilities = _load_sensitive_utilities()
     try:
         utilities["load_binary_allowlist"](repo_root)
+        utilities["require_local_patterns"](repo_root)
         if args.require_env_patterns:
             utilities["require_environment_patterns"]()
         patterns = utilities["load_sensitive_patterns"](repo_root)

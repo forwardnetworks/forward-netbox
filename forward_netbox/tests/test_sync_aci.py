@@ -1688,6 +1688,27 @@ class SyncACIAttachmentTest(TestCase):
         self.assertEqual(binding.encap_vlan, 100)
         self.assertEqual(runner.skip_warnings, [])
 
+    def test_an_encap_vlan_id_netbox_cannot_store_skips_the_binding(self):
+        # A VLAN id is 1-4094. A binding whose encap is outside that is skipped
+        # with a reason, never written: one bad row must not fail the run.
+        runner = _ACIRunner()
+        self._fabric_with_leaf(runner)
+        upserts = len(runner.upserts)
+
+        for encap in (4096, 0):
+            with self.subTest(encap=encap):
+                outcome = apply_netbox_cisco_aci_acistaticportbinding(
+                    runner, self._binding_row(encap_vlan=encap)
+                )
+                self.assertIs(outcome, False)
+        self.assertEqual(len(runner.upserts), upserts)
+        self.assertEqual(len(runner.skip_warnings), 2)
+        self.assertTrue(
+            all(
+                "4094" in warning["warning_message"] for warning in runner.skip_warnings
+            )
+        )
+
     def test_a_fex_path_binds_as_fex_when_the_leaf_carries_the_port(self):
         runner = _ACIRunner()
         self._fabric_with_leaf(runner)

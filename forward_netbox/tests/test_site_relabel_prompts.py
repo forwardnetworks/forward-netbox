@@ -32,6 +32,7 @@ from forward_netbox.models import ForwardSync
 from forward_netbox.utilities.health import _site_relabel_duplicates_check
 from forward_netbox.utilities.sync_ipam import _site_relabel_partners
 from forward_netbox.utilities.sync_ipam import record_unowned_primary_ip_holder_skip
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class SiteRelabelPromptFixture(TestCase):
@@ -44,6 +45,7 @@ class SiteRelabelPromptFixture(TestCase):
         )
         self.role = DeviceRole.objects.create(name="RoleP", slug="role-p")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="prompt-src",
             type="saas",
             url="https://fwd.app",

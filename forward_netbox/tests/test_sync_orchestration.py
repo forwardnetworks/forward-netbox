@@ -16,6 +16,7 @@ from forward_netbox.choices import ForwardSyncStatusChoices
 from forward_netbox.exceptions import ForwardClientError
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
 from forward_netbox.utilities.logging import SyncLogging
 from forward_netbox.utilities.snapshot_freshness import (
@@ -33,6 +34,7 @@ from forward_netbox.utilities.sync_orchestration import (
 class ForwardSyncOrchestrationHelperTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-sync-orchestration",
             type="saas",
             url="https://fwd.app",
@@ -339,6 +341,7 @@ class ForwardSyncOrchestrationHelperTest(TestCase):
 class SkipUnchangedSnapshotTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-skip-unchanged",
             type="saas",
             url="https://fwd.app",

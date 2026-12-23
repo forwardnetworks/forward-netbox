@@ -1,0 +1,47 @@
+{
+  "ci-quick": [
+    "release-preflight",
+    "sensitive-check",
+    "operator-text-check",
+    "harness-check",
+    "harness-test",
+    "lint",
+    "docs",
+    "package",
+    "artifact-upgrade-test"
+  ],
+  "ci": [
+    "release-preflight",
+    "sensitive-check",
+    "operator-text-check",
+    "harness-check",
+    "harness-test",
+    "lint",
+    "docs",
+    "package",
+    "artifact-upgrade-test",
+    "build",
+    "start",
+    "check",
+    "validation-org-query-audit-ci",
+    "ui-test",
+    "scenario-test-ci",
+    "bulk-merge-retry-scale-test",
+    "test-ci"
+  ],
+  "journeys": [
+    "authentication",
+    "sync-list-and-detail",
+    "drift-report",
+    "sync-health",
+    "validation",
+    "ingestion-detail",
+    "sync-form",
+    "source-form",
+    "site-rules-table",
+    "site-rules-save",
+    "nqe-map-forms",
+    "mobile",
+    "support-bundle"
+  ]
+}

@@ -15,6 +15,7 @@ from forward_netbox.models import ForwardDriftPolicy
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.query_fetch import ForwardQueryFetcher
 from forward_netbox.utilities.query_fetch_execution import ForwardQueryContext
 from forward_netbox.utilities.single_branch_executor import ForwardSingleBranchExecutor
@@ -27,6 +28,7 @@ class BlockedRunIsHeldTest(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="blocked-user")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="blocked-source",
             type="saas",
             url="https://fwd.app",
@@ -153,6 +155,7 @@ class RealReasonsHaveNextStepsTest(TestCase):
         from forward_netbox.utilities.validation import ForwardValidationRunner
 
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="guide-src",
             type="saas",
             url="https://fwd.app",

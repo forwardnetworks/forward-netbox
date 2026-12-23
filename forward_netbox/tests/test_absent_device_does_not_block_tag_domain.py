@@ -38,6 +38,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardOwnershipReconciliation
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.ownership import device_name_ambiguity_report
 from forward_netbox.utilities.ownership import reconcile_source_device_tag_claims
 
@@ -47,6 +48,7 @@ SLUG = "s-example"
 class AbsentDeviceDoesNotBlockTagDomainTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="absent-src",
             type="saas",
             url="https://fwd.app",

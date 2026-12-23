@@ -18,6 +18,7 @@ from forward_netbox.jobs import _run_forward_config_backup_work
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.config_backup import ConfigBackupResult
 from forward_netbox.utilities.export_redaction import export_safe_payload
 from forward_netbox.utilities.health import _config_backup_delivery_check
@@ -34,6 +35,7 @@ class _Fixture(TestCase):
             source_url="https://git.example.com/x.git",
         )
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="cb-health-source",
             type="saas",
             url="https://fwd.app",

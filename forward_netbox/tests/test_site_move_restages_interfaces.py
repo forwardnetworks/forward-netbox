@@ -21,6 +21,7 @@ from forward_netbox.models import ForwardDeviceIdentity
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.tests.test_workload_state import _workload
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_device
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_interface
@@ -42,6 +43,7 @@ class SiteMoveRestagesInterfacesTest(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(username="site-move-owner")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="site-move-source",
             type="saas",
             url="https://fwd.app",
@@ -146,6 +148,7 @@ class MovedDeviceGetsTheNewSitesVlanTest(TestCase):
 
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="chain-src",
             type="saas",
             url="https://fwd.app",

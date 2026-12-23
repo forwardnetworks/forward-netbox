@@ -1,5 +1,7 @@
 # Release Playbook
 
+Last reviewed: 2026-11-23
+
 Use this playbook for check-gated production releases.
 
 ## Release lanes
@@ -38,9 +40,10 @@ exists.
 - The branch ruleset naming this lane (`scripts/release_lane.py` declares
   which; `main-release-integrity` here) and `version-tag-integrity` are
   active. The release branch has no bypass actors and
-  requires a pull request, resolved conversations, the trusted
-  candidate scan, exact NetBox 4.6.5 CI, both CodeQL analyses, and the separate
-  GitHub Advanced Security CodeQL result. Version tags
+  requires a pull request and resolved conversations. The gates run locally
+  (`invoke ci` and `invoke artifact-test` on the exact release tree), and the
+  publish workflow repeats provenance, authorization, advisory and
+  customer-data checks. Version tags
   reject deletion and movement. Releases use a normal annotated tag created by
   the authenticated maintainer from an exact validated commit on the lane's
   release branch.
@@ -58,15 +61,8 @@ exists.
   an unrelated successful command cannot authorize them. Prospective checklist
   language cannot authorize a release.
 - The local release preflight passes with the maintainer's authenticated GitHub
-  session. It reads repository settings, required authenticated statuses, the
-  version-tag integrity ruleset, the PyPI environment and policy, and the
+  session. It reads repository settings, the version-tag integrity ruleset, the PyPI environment and policy, and the
   Actions SHA-pinning setting before creating the tag.
-
-For the one-time 2.6 security bootstrap, merge the bootstrap PR while the four
-public CI/CodeQL statuses are required. Immediately afterward, add authenticated
-`Trusted sensitive-content scan` to `main-release-integrity` before opening the
-production PR. Version-tag authorization fails closed until that fifth status
-is required.
 
 ## Local Gate
 
@@ -86,7 +82,7 @@ invoke ci
 ```
 
 Run the exact-version migration and installation checks in a fresh NetBox
-`4.6.5` / Branching `1.1.1` runtime. For merge, ownership, recovery, or
+`4.8.0-beta1` / Branching `1.3.0b1` runtime. For merge, ownership, recovery, or
 orchestration changes, the scenario and full suites must include crash/retry,
 partial-merge, post-merge-resume, stale-generation, and stuck-job recovery
 coverage.
@@ -149,14 +145,12 @@ invoke scale-soak --runs 3 --max-changes-per-staging-item 10000
    plan. Run `--finish` on that branch to open the check-gated evidence
    PR. Its squash merge preserves the evidence-only parent relationship.
 6. Update local `main` to that validated evidence commit and run `--finish` once
-   more. It checks the authorization binding and exact main-push workflows,
+   more. It checks the authorization binding,
    verifies live GitHub controls with the maintainer's authenticated session,
    creates a normal annotated version tag at that validated commit, pushes it,
    and proves that the remote tag peels to the expected commit. The tag-triggered
-   workflow independently walks the first-parent lineage from the prior release,
-   verifies the security-bootstrap, production, and evidence PRs,
-   binds trusted statuses to their exact successful `pull_request_target` runs,
-   and requires exact CI/CodeQL workflows on every validated main commit.
+   workflow independently walks the first-parent lineage from the prior release
+   and verifies the security-bootstrap, production, and evidence PRs.
 7. The release workflow installs only the hashed release-tool lock, builds the
    wheel/sdist twice, rejects any byte mismatch, installed-runtime-tests the
    identical pair, generates and validates the full runtime SBOM, publishes the

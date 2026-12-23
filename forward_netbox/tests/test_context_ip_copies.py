@@ -22,6 +22,7 @@ from netbox_branching.utilities import activate_branch
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.tests.test_primary_ip_integration import provision_branch
 from forward_netbox.utilities.context_ip_copies import CONTEXT_COPY_TAG_SLUG
 from forward_netbox.utilities.context_ip_copies import exclude_context_copies
@@ -55,6 +56,7 @@ class ContextIpCopiesTest(TransactionTestCase):
             assigned_object=Interface.objects.get(device=self.parent, name="mgmt"),
         )
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="ctx-source",
             type="saas",
             url="https://fwd.app",

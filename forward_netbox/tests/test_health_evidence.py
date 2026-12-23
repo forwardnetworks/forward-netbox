@@ -25,11 +25,13 @@ from forward_netbox.utilities.health_evidence import applied_change_history
 from forward_netbox.utilities.health_evidence import recent_ingestions_evidence
 from forward_netbox.utilities.health_evidence import row_count_evidence
 from forward_netbox.utilities.run_size_anomaly import HOLD_JOB_DATA_KEY
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class EvidenceTestBase(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="ev-source",
             type="saas",
             url="https://forward.example.com",

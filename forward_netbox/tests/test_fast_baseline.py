@@ -18,6 +18,7 @@ from netbox_branching.models import Branch
 from netbox_branching.models import ChangeDiff
 from rest_framework.test import APIRequestFactory
 
+from .validated_runtime_fixture import validated_runtime
 from forward_netbox.api.serializers import ForwardIngestionSerializer
 from forward_netbox.choices import FORWARD_ACI_MODELS
 from forward_netbox.choices import FORWARD_SUPPORTED_MODELS
@@ -27,6 +28,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardWorkloadState
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.branch_budget import BranchWorkload
 from forward_netbox.utilities.executor_base import ForwardExecutorBase
 from forward_netbox.utilities.fast_baseline import _side_models
@@ -80,8 +82,12 @@ class FastBaselineLoadTest(TransactionTestCase):
             current_request.set(None)
 
     def setUp(self):
+        runtime = validated_runtime()
+        runtime.__enter__()
+        self.addCleanup(runtime.__exit__, None, None, None)
         self.user = get_user_model().objects.create_user(username="fast-baseline-user")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="fast-baseline-source",
             type="saas",
             url="https://fwd.app",
@@ -1110,7 +1116,7 @@ class FastBaselineLoadTest(TransactionTestCase):
         # the defining module as the actual fault boundary.
         with (
             patch(
-                "forward_netbox.utilities.ingestion_merge._complete_post_merge_bookkeeping",
+                "forward_netbox.utilities.merge_flow._complete_post_merge_bookkeeping",
                 side_effect=RuntimeError("injected finalization fault"),
             ),
             self.assertRaisesRegex(RuntimeError, "injected finalization fault"),

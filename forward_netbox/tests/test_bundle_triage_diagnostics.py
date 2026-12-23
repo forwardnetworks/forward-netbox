@@ -21,6 +21,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardIngestionIssue
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.bundle_diagnostics import bundle_diagnostics
 from forward_netbox.utilities.export_redaction import export_safe_payload
 from forward_netbox.views import _environment_bundle_payload
@@ -38,7 +39,7 @@ class BundleTriageDiagnosticsTest(TestCase):
         )
         self.role = DeviceRole.objects.create(name="firewall", slug="firewall")
         source = ForwardSource.objects.create(
-            name="src", url="https://fwd.example.invalid"
+            tenant=default_tenant(), name="src", url="https://fwd.example.invalid"
         )
         self.sync = ForwardSync.objects.create(name="sync", source=source)
 

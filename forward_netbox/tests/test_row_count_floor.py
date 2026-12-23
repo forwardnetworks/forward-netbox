@@ -28,6 +28,7 @@ from forward_netbox.utilities.validation import ForwardValidationRunner
 from forward_netbox.utilities.validation import MIN_ROW_SHRINK_ROWS
 from forward_netbox.utilities.validation import ROW_SHRINK_REASON_PREFIX
 from forward_netbox.utilities.validation import row_shrink_findings
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 def model_result(
@@ -233,6 +234,7 @@ class RowShrinkBlockingTest(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="row-floor-owner")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="row-floor-source",
             type="saas",
             url="https://fwd.app",
@@ -398,6 +400,7 @@ class RowShrinkOverrideTest(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="row-floor-override")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="row-floor-override-source",
             type="saas",
             url="https://fwd.app",

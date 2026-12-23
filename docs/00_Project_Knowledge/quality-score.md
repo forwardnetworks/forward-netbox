@@ -9,8 +9,9 @@ not replace the final release gate or customer-equivalent acceptance run.
 
 ## Strengths
 
-- The supported matrix is NetBox `4.7.x`, tested on `4.7.4`, and
-  `netbox-branching` `1.2.x`, tested on `1.2.3`.
+- The tested runtime is NetBox `4.8.0-beta1` and
+  `netbox-branching` `1.3.0b1` (a pre-release), and NetBox `4.7.4` with
+  `netbox-branching` `1.2.3`, which no release gate runs.
 - Every production sync uses one reviewable native Branching branch. There is no
   direct-write fast-bootstrap lane.
 - The custom merge has an explicit incomplete state: failed rows produce issues,

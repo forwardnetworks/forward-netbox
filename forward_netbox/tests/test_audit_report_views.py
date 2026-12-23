@@ -25,6 +25,7 @@ from ipam.models import VLAN
 from forward_netbox.jobs import AuditPrimaryIpJob
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.audit_reports import AUDIT_REPORTS
 from forward_netbox.utilities.audit_reports import FORWARD_BACKED_AUDITS
 from forward_netbox.utilities.audit_reports import run_audit_job
@@ -37,6 +38,7 @@ from forward_netbox.utilities.sync_facade import BUTTON_JOB_SPECS
 class AuditReportViewTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="audit-src",
             type="saas",
             url="https://fwd.app",

@@ -71,6 +71,30 @@ BUILTIN_PATTERNS = (
 )
 
 
+def require_local_patterns(repo_root: Path, env=None) -> None:
+    """Outside CI the customer scan needs the local pattern file, with at least one
+    pattern in it. Without it the scan would run on the built-in patterns alone, which
+    is how a worktree without the file silently weakened the gate."""
+    env = os.environ if env is None else env
+    if env.get("GITHUB_ACTIONS") == "true":
+        return  # CI scans with the secret feed (--require-env-patterns where it applies)
+    local = Path(repo_root) / LOCAL_PATTERN_FILE
+    patterns = []
+    if local.exists():
+        patterns = [
+            line
+            for line in (
+                raw.strip() for raw in local.read_text(encoding="utf-8").splitlines()
+            )
+            if line and not line.startswith("#")
+        ]
+    if not patterns:
+        raise ValueError(
+            f"the local pattern file {LOCAL_PATTERN_FILE} is missing or has no patterns; "
+            "outside CI the scan does not run on built-in patterns alone"
+        )
+
+
 def load_sensitive_patterns(repo_root: Path) -> list[SensitivePattern]:
     patterns = list(BUILTIN_PATTERNS)
     local_patterns_path = repo_root / LOCAL_PATTERN_FILE

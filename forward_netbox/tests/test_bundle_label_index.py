@@ -7,8 +7,10 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
+from forward_netbox import views
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.bundle_label_index import PAGE_CARD_PATHS
 from forward_netbox.utilities.bundle_label_index import PAGE_LABEL_PATHS
 from forward_netbox.utilities.export_redaction import export_safe_payload
@@ -55,6 +57,24 @@ NO_CARD_PARTIALS = {
     "job_logs.html",
 }
 ROW_LABEL = re.compile(r'<th[^>]*scope="row"[^>]*>\s*{% trans "([^"]+)" %}\s*</th>')
+# A page whose cards are UI-layout panels keeps them in one template each.
+PAGE_LAYOUTS = {
+    "Ingestion": views.INGESTION_LAYOUT,
+    "Ingestion issue": views.INGESTION_ISSUE_LAYOUT,
+}
+PANELS = "forward_netbox/panels/"
+
+
+def page_text(page):
+    """The page's template, followed by every panel template its layout renders."""
+    text = (TEMPLATES / PAGES[page]).read_text()
+    for row in PAGE_LAYOUTS.get(page, ()):
+        for column in row:
+            for panel in column:
+                name = getattr(panel, "template_name", None) or ""
+                if name.startswith(PANELS):
+                    text += (TEMPLATES.parent / name).read_text()
+    return text
 
 
 class BundleLabelIndexTest(TestCase):
@@ -63,7 +83,7 @@ class BundleLabelIndexTest(TestCase):
     bundle holds it fails here, so the rule does not depend on remembering it."""
 
     def page_labels(self, page):
-        return set(ROW_LABEL.findall((TEMPLATES / PAGES[page]).read_text()))
+        return set(ROW_LABEL.findall(page_text(page)))
 
     def test_every_page_row_has_a_place_in_the_bundle(self):
         for page in PAGES:
@@ -81,8 +101,8 @@ class BundleLabelIndexTest(TestCase):
             )
 
     def test_a_label_repeated_on_a_page_maps_to_every_row(self):
-        for page, name in PAGES.items():
-            counts = Counter(ROW_LABEL.findall((TEMPLATES / name).read_text()))
+        for page in PAGES:
+            counts = Counter(ROW_LABEL.findall(page_text(page)))
             for label, count in counts.items():
                 paths = PAGE_LABEL_PATHS[page][label]
                 # One path per row, or more when one row reads several fields.
@@ -133,10 +153,10 @@ class BundleLabelIndexTest(TestCase):
     def test_every_card_has_a_place_in_the_bundle(self):
         # A card holds tables labelled from data and figures written inside
         # sentences, which no row label reaches; its heading leads to them.
-        for page, name in PAGES.items():
+        for page in PAGES:
             if page in DATA_HEADING_PAGES:
                 continue
-            text = (TEMPLATES / name).read_text()
+            text = page_text(page)
             headings = set(CARD_HEADING.findall(text))
             headings |= set(INCLUDE_TITLE.findall(text))
             for partial in INCLUDE.findall(text):
@@ -167,6 +187,7 @@ class BundleLabelIndexTest(TestCase):
             username="label-index-admin", password="TestPassword123!", email="a@b.c"
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="label-index-src",
             type="saas",
             url="https://fwd.app",
@@ -212,6 +233,7 @@ class BundleMatchesPagesTest(TestCase):
             username="pages-admin", password="TestPassword123!", email="p@e.c"
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="pages-src",
             type="saas",
             url="https://fwd.app",

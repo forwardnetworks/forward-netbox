@@ -23,11 +23,13 @@ from django.urls import reverse
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class ScopeReconciliationViewTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="scope-src",
             type="saas",
             url="https://fwd.app",

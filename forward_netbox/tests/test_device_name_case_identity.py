@@ -22,6 +22,7 @@ from forward_netbox.models import ForwardSync
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_device
 from forward_netbox.utilities.sync import ForwardSyncRunner
 from forward_netbox.utilities.sync_device import apply_dcim_device
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class DeviceNameCaseIdentityTest(TestCase):
@@ -35,6 +36,7 @@ class DeviceNameCaseIdentityTest(TestCase):
             name="role-a", slug="role-a", color="9e9e9e"
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="case-src",
             type="saas",
             url="https://fwd.app",

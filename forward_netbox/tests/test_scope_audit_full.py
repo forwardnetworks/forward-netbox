@@ -10,6 +10,7 @@ from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 def _report():
@@ -33,6 +34,7 @@ def _report():
 class ScopeAuditFullTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="audit-full-src",
             type="saas",
             url="https://fwd.app",

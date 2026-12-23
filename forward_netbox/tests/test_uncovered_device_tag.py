@@ -39,11 +39,13 @@ from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.utilities.scope_reconciliation import tag_backfilled_devices
 from forward_netbox.utilities.scope_reconciliation import UNCOVERED_TAG_SLUG
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class UncoveredDeviceTagTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="unc-src",
             type="saas",
             url="https://fwd.app",
@@ -208,6 +210,7 @@ class UncoveredDeviceTagTest(TestCase):
 
         device = self._device("dev-shared")
         other_source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="other-src",
             type="saas",
             url="https://fwd.app",
@@ -329,6 +332,7 @@ class UncoveredPanelTest(TestCase):
 
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="panel-src",
             type="saas",
             url="https://fwd.app",

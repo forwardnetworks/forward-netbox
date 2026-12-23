@@ -293,7 +293,7 @@ class InformationalIssueSplitTest(SimpleTestCase):
         self.assertFalse(is_informational("subinterface-parent-not-found"))
 
     def test_the_summary_counts_expected_rows_apart(self):
-        from forward_netbox.views import _ingestion_issue_summary
+        from forward_netbox.utilities.operator_payloads import ingestion_issue_summary
 
         class _Rows(list):
             def values_list(self, *args):
@@ -313,7 +313,7 @@ class InformationalIssueSplitTest(SimpleTestCase):
             + [("netbox_routing.staticroute", "ForwardSearchError", {}, {})]
         )
 
-        summary = _ingestion_issue_summary(rows)
+        summary = ingestion_issue_summary(rows)
 
         self.assertEqual(summary["counted"], 83)
         self.assertEqual(summary["informational"], 81)
@@ -324,7 +324,7 @@ class IssueSummaryWithSuppressedRowsTest(SimpleTestCase):
     def test_a_rollup_row_does_not_hide_the_real_issues(self):
         # Past the per-model cap the rows have no issue of their own: one rollup
         # row carries 71 of them. 10 detail rows + the rollup + 2 real issues.
-        from forward_netbox.views import _ingestion_issue_summary
+        from forward_netbox.utilities.operator_payloads import ingestion_issue_summary
 
         class _Rows(list):
             def values_list(self, *args):
@@ -353,7 +353,7 @@ class IssueSummaryWithSuppressedRowsTest(SimpleTestCase):
             + [("netbox_routing.staticroute", "ForwardSearchError", {}, {})]
         )
 
-        summary = _ingestion_issue_summary(rows)
+        summary = ingestion_issue_summary(rows)
 
         self.assertEqual(summary["informational"], 81)
         self.assertEqual(summary["needs_attention"], 3)

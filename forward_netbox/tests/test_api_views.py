@@ -17,6 +17,7 @@ from forward_netbox.models import ForwardDriftPolicy
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardValidationRun
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
 
 
@@ -30,6 +31,7 @@ class ForwardSourceAPIViewTest(TestCase):
             email="admin@example.com",
         )
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="api-source",
             type="saas",
             url="https://forward.example.test",
@@ -196,6 +198,7 @@ class ForwardNQEMapAPIViewTest(TestCase):
             email="admin@example.com",
         )
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-1",
             type="saas",
             url="https://fwd.app",
@@ -634,6 +637,7 @@ class ForwardValidationRunAPIViewTest(TestCase):
             email="admin@example.com",
         )
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-1",
             type="saas",
             url="https://fwd.app",
@@ -698,6 +702,7 @@ class ForwardSyncWebhookAPITest(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="webhook-src",
             type="saas",
             url="https://fwd.app",

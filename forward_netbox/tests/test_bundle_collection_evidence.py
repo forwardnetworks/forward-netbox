@@ -20,6 +20,7 @@ from users.models import User
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities import bundle_diagnostics as diagnostics
 from forward_netbox.utilities.scope_reconciliation import _collection_failure_reason
 
@@ -102,6 +103,7 @@ class TrendTest(SimpleTestCase):
 class IncludeTagTimelineTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="tag-tl-source",
             type="saas",
             url="https://fwd.app",

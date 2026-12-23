@@ -10,11 +10,13 @@ from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class ForwardSmokeSyncCommandTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="private-source-name",
             type="saas",
             url="https://fwd.app",

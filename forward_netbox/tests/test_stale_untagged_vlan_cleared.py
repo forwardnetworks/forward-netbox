@@ -17,6 +17,7 @@ from ipam.models import VLAN
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_interface
 from forward_netbox.utilities.sync import ForwardSyncRunner
 from forward_netbox.utilities.sync_interface import apply_dcim_interface
@@ -47,6 +48,7 @@ class StaleUntaggedVlanTest(TestCase):
         )
         self.global_vlan = VLAN.objects.create(vid=30, name="global", status="active")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="src",
             type="saas",
             url="https://forward.example",

@@ -45,6 +45,7 @@ from forward_netbox.utilities.merge import merge_branch
 from forward_netbox.utilities.merge_set_based import apply_set_based_mac_range
 from forward_netbox.utilities.merge_set_based import set_based_merge_decision
 from forward_netbox.utilities.sync import ForwardSyncRunner
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 def provision_branch(*, user, name):
@@ -140,6 +141,7 @@ class SetBasedMergeMACTest(TransactionTestCase):
 
     def _branch_ingestion(self, *, suffix, enabled):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name=f"set-merge-source-{suffix}",
             type="saas",
             url="https://fwd.app",

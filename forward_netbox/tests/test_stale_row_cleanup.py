@@ -65,7 +65,7 @@ from forward_netbox.utilities.stale_row_cleanup import (
     REFUSED_OPTION_WIDER_THAN_PREVIEW,
 )
 from forward_netbox.utilities.stale_row_cleanup import state_row_keys
-from forward_netbox.utilities.stale_row_cleanup import STALE_ROW_CLEANUP_LEFT_OUT
+from forward_netbox.utilities.stale_row_models import STALE_ROW_CLEANUP_LEFT_OUT
 from forward_netbox.utilities.stale_row_cleanup import HOLD_CHANGED_OUTSIDE_SYNC
 from forward_netbox.utilities.stale_row_cleanup import HOLD_NO_CREATE_RECORD
 from forward_netbox.utilities.stale_row_cleanup import HOLD_TEMPLATE_COMPONENT
@@ -93,6 +93,7 @@ from forward_netbox.utilities.sync import ForwardSyncRunner
 from forward_netbox.utilities.workload_state import build_state_entries
 from forward_netbox.utilities.workload_state import CARRIED_ROW_HASH
 from forward_netbox.utilities.workload_state import encode_state_entries
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 IFACE = "dcim.interface"
 IP = "ipam.ipaddress"
@@ -154,6 +155,7 @@ COALESCE = {
 class StaleRowCleanupFixture(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="stale-source",
             type="saas",
             url="https://forward.example.com",

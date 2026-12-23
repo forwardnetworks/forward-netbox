@@ -2,6 +2,7 @@ from django.test import TestCase
 
 from forward_netbox.exceptions import ForwardClientError
 from forward_netbox.models import ForwardSource
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.crypto import decrypt_secret
 from forward_netbox.utilities.crypto import encrypt_secret
 from forward_netbox.utilities.crypto import is_encrypted
@@ -35,6 +36,7 @@ class CryptoHelperTest(TestCase):
 class SourceCredentialAtRestTest(TestCase):
     def _source(self, password="secret"):
         return ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="enc-source",
             type="saas",
             url="https://fwd.app",

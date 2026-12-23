@@ -164,6 +164,8 @@ SITE_NAMING_MAPS = (
     "forward_devices_with_netbox_aliases",
     "forward_vlans",
     "forward_locations",
+    # Not a map; the VMware step runs it with the rules.
+    "forward_vmware_hosts",
 )
 
 

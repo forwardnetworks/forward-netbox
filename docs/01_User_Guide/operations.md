@@ -134,6 +134,37 @@ GUI: **Audits → Stale global IPAM**, then **Run audit**. Command equivalent:
 python manage.py forward_scope_ipam_audit --sync-name "<sync>"
 ```
 
+The audit compares NetBox with the complete current result of every enabled map
+for the model, never with a Forward diff or with only the rows that changed since
+the last run. A model is **Not measured** when a map failed or was refused,
+including a map that can only run as a diff, or when Forward returned no rows
+while NetBox holds objects. Nothing in it is called stale, the **Tag
+delete-eligible IPAM** action leaves its tags as they are, and
+`--fail-on-stale` fails. A sync set to **Require diff** can still be audited:
+that setting limits what a sync runs, and the audit always reads the full result.
+The result covers the devices in the sync's scope. Device-tag filters choose
+devices, and VLANs, VRFs and prefixes follow from them, so an object found only
+on devices the filters leave out is listed as stale and tagged. After changing
+site rules or device-tag filters, run and merge a sync before you tag: until
+then, interfaces can still use an object the new result no longer reports.
+Before deleting anything, check what uses it. NetBox removes a deleted VLAN from
+the interfaces that use it, clears a VRF it lets you delete from interfaces, and
+nothing stops the delete of a prefix.
+After **Tag delete-eligible IPAM** finishes, read `skipped` and `remediation` in
+the job data (the command prints the same two fields). A model listed there keeps
+its old tags, so do not delete anything in it because of them.
+
+**After upgrading, run the audit again.** Releases up to 3.0.19 could compare
+NetBox with part of the Forward result and tag live objects
+`forward-delete-eligible`. Do not delete anything because of a tag or an audit
+result made by those releases. Running **Tag delete-eligible IPAM** again resets
+the tags for every model it can measure.
+
+`manage.py migrate` rewrites the old description on that tag, replacing any text
+you gave it. The netbox-docker startup script runs `migrate` only when a
+migration is pending, so after a container upgrade run it yourself, or run the
+tag action again.
+
 It prints, per model, `forward_rows`, `netbox_count`, `unmatchable_count` (objects
 whose identity is indeterminate — never flagged), and `stale_count` with a
 `stale_sample`. Restrict with `--models ipam.prefix,ipam.vlan,ipam.vrf`, size the
@@ -231,6 +262,33 @@ tagged-but-backfilled devices. When SNMP endpoint import is enabled, the same
 endpoint scope used by sync protects imported endpoint devices from the orphan
 set. A failed endpoint scope probe aborts reconciliation rather than treating
 those devices as removable. CLI: add `--prune-orphans` (dry run) then `--apply`.
+
+Prune orphans also removes empty sites Forward no longer uses. A site counts as
+used when the sync's device map puts a device there or when a device's Forward
+location has the site's slug, as the sync makes it (before 3.1 the location was
+slugged differently, so a location with `_`, `.`, `&` or accented letters did not
+match its site). Before 3.1 the location slugs counted only when the
+device map gave no answer at all, so a site Forward knew only by a location could
+be removed; 3.1 keeps it, so Prune now keeps more sites than before. A site that
+something still points at (see [Site mapping rules](../02_Reference/site-mapping-rules.md#empty-an-old-site))
+is kept too.
+
+Prune reads the device map's complete current result, not only what changed since
+the last sync. When the device map does not answer in full (one of its maps failed,
+the read failed, or it returned no device while Forward lists some), Prune removes
+no site: the job stores `site_prune_refused` with the reason, and the Scope page
+counts no empty orphan site. Run Scope Reconciliation again once the device map
+answers. A sync that does not sync devices (`dcim.device` off) has no device map by
+design; its sites are still kept by the Forward location slugs alone, as before.
+Merging site-relabel duplicates follows the same rule: while the stored report's
+device map did not answer in full, every pair is held with the reason
+`forward_device_map_unavailable`.
+
+The site-move page (VLANs a site move left behind) offers to delete the VLANs of its
+newest completed preview. Once a removal job has acted on that preview, the page marks
+it **Used by removal job #N** with a link to the job and drops the delete button; press
+**Preview removable VLANs** again for what is left. A refused removal does not use the
+preview. See [Empty an old site](../02_Reference/site-mapping-rules.md#empty-an-old-site).
 
 ### Stale rows Forward no longer returns
 
@@ -856,10 +914,12 @@ already queued or running — duplicates never stack (across buttons, API
 calls, and scheduled occurrences) and retries from a calendar-blind cron
 stay green. Prune while a sync run is active answers
 `202 {"status": "blocked_by_sync_run"}` instead: that prune did **not** run
-(retry after the sync completes). Permissions: in addition to each button's own permission (e.g.
-`dcim.delete_device` for prune), NetBox's API token layer requires
-`forward_netbox.add_forwardsync` for any POST to this viewset — grant both
-to the service account. **Validate** (`POST .../validate/`) follows the same
+(retry after the sync completes). Permissions: every action on a sync, from a
+button or a POST to this viewset, needs `forward_netbox.run_forwardsync` on that
+sync as well as the button's own permission (e.g. `dcim.delete_device` for
+prune); `add_forwardsync` is only for creating a sync. Object constraints apply
+to both, and the prune and site-relabel merge jobs delete only devices the
+requesting user may delete — grant both to the service account. **Validate** (`POST .../validate/`) follows the same
 contract. These four actions do not accept schedule parameters — a body
 containing `schedule_at`/`interval` is rejected with `400` rather than
 silently running once.
@@ -929,6 +989,15 @@ ingestion, including the rows past the per-model detail cap, and each issue carr
 `subinterface-parent-is-itself`, `subinterface-parent-is-a-subinterface`,
 `subinterface-parent-not-saved`, `subinterface-name-taken-by-parentless-interface` and
 `subinterface-name-taken-by-top-level-row`.
+
+`vlan-id-out-of-range`: Forward reported a VLAN id outside 1-4094, which NetBox cannot
+store. The VLAN row is skipped instead of failing the run; each skip is an issue with
+this reason (it never holds the baseline back) and a log warning naming the id and the
+site. An interface whose untagged VLAN has such an id is still synced, without the
+VLAN, and an ACI static port binding with such an encap is skipped; both log the same
+reason. No VLAN NetBox already holds is removed because of it. Check the id on the
+device in Forward. After an auto-merged run, look for these on the run's Issues tab or
+in the support bundle: the run's per-model statistics then show the merge's counts.
 
 `interface_state` records what NetBox holds that decides those skips, as counts and pks
 only: dotted virtual interfaces with and without a parent, dotted interfaces that are not

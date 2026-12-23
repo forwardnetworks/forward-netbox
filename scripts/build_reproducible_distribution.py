@@ -43,7 +43,9 @@ def _artifact_digests(directory: Path) -> dict[str, str]:
     }
 
 
-def _build_once(output: Path, *, source_date_epoch: str) -> dict[str, str]:
+def _build_once(
+    output: Path, *, source_date_epoch: str, repo_root: Path | None = None
+) -> dict[str, str]:
     environment = os.environ.copy()
     environment["SOURCE_DATE_EPOCH"] = source_date_epoch
     subprocess.run(
@@ -55,23 +57,39 @@ def _build_once(output: Path, *, source_date_epoch: str) -> dict[str, str]:
             "--outdir",
             str(output),
         ],
-        cwd=REPO_ROOT,
+        cwd=repo_root or REPO_ROOT,
         env=environment,
         check=True,
     )
     return _artifact_digests(output)
 
 
-def build_reproducible_distribution(output: Path) -> dict[str, str]:
-    source_date_epoch = _source_date_epoch()
+def build_reproducible_distribution(
+    output: Path,
+    *,
+    source_date_epoch: str | None = None,
+    repo_root: Path | None = None,
+) -> dict[str, str]:
+    """Build twice and require identical artifacts.
+
+    An explicit epoch is used as given, so the result does not depend on the commit being
+    built; HEAD's commit time is only the fallback for callers that pass none.
+    """
+    if source_date_epoch is None:
+        source_date_epoch = _source_date_epoch()
+    extra = {"repo_root": repo_root} if repo_root is not None else {}
     with tempfile.TemporaryDirectory(prefix="forward-netbox-build-a-") as first_dir:
         with tempfile.TemporaryDirectory(
             prefix="forward-netbox-build-b-"
         ) as second_dir:
             first = Path(first_dir)
             second = Path(second_dir)
-            first_digests = _build_once(first, source_date_epoch=source_date_epoch)
-            second_digests = _build_once(second, source_date_epoch=source_date_epoch)
+            first_digests = _build_once(
+                first, source_date_epoch=source_date_epoch, **extra
+            )
+            second_digests = _build_once(
+                second, source_date_epoch=source_date_epoch, **extra
+            )
             if first_digests != second_digests:
                 raise ReproducibleBuildError(
                     "independent release builds produced different SHA-256 digests"
@@ -89,8 +107,18 @@ def main() -> int:
         description="Build the release twice and require byte-identical artifacts."
     )
     parser.add_argument("--output", type=Path, default=REPO_ROOT / "dist")
+    parser.add_argument(
+        "--epoch",
+        required=True,
+        help="the SOURCE_DATE_EPOCH to build with; the environment and the commit time "
+        "are never consulted",
+    )
     args = parser.parse_args()
-    digests = build_reproducible_distribution(args.output.resolve())
+    if not args.epoch.isdecimal():
+        parser.error("--epoch must be a decimal number of seconds")
+    digests = build_reproducible_distribution(
+        args.output.resolve(), source_date_epoch=args.epoch
+    )
     print(json.dumps({"artifacts": digests}, sort_keys=True))
     return 0
 

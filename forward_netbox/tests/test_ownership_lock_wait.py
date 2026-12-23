@@ -5,6 +5,7 @@ from utilities.exceptions import AbortRequest
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities import ownership
 from forward_netbox.utilities.ownership import ownership_lock_holder_summary
 from forward_netbox.utilities.ownership import ownership_write_lock
@@ -61,6 +62,7 @@ class OwnershipLockWaitTest(TestCase):
 
     def test_deleting_a_sync_stops_at_the_limit_instead_of_hanging(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="lock-src",
             type="saas",
             url="https://fwd.app",

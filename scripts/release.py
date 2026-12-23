@@ -46,12 +46,16 @@ from pathlib import Path
 # resolve to the same module; neither is a fallback for the other failing.
 try:  # pragma: no cover - exercised by whichever entry point is in use
     import gated_tree
+    import release_epoch
+    import release_evidence
     from release_lane import RELEASE_BRANCH
     from release_lane import ReleaseLaneError
     from release_lane import REMOTE_RELEASE_REF
     from release_lane import require_version_in_lane
 except ImportError:  # pragma: no cover
     from scripts import gated_tree
+    from scripts import release_epoch
+    from scripts import release_evidence
     from scripts.release_lane import RELEASE_BRANCH
     from scripts.release_lane import ReleaseLaneError
     from scripts.release_lane import REMOTE_RELEASE_REF
@@ -90,7 +94,7 @@ CURRENT_RELEASE_RE = re.compile(
 )
 RELEASE_INTRO_RE = re.compile(
     r"^The `(?P<version>\d+\.\d+\.\d+)` release(?P<candidate> candidate)? "
-    r"requires (?P<requirements>.+)\. Expand for the published release history "
+    r"(?P<verb>requires|is tested on) (?P<requirements>.+)\. Expand for the published release history "
     r"and (?:candidate|release) notes\.$",
     re.MULTILINE,
 )
@@ -206,7 +210,7 @@ def set_release_intro_text(
     notes_label = "candidate notes" if candidate else "release notes"
     requirements = requirements or match.group("requirements")
     replacement = (
-        f"The `{version}` {release_label} requires {requirements}. "
+        f"The `{version}` {release_label} {match.group('verb')} {requirements}. "
         f"Expand for the published release history and {notes_label}."
     )
     return text[: match.start()] + replacement + text[match.end() :]
@@ -360,6 +364,15 @@ def _available_loopback_port() -> str:
         return str(listener.getsockname()[1])
 
 
+def twine_check(artifacts: list[Path], *, env: dict[str, str] | None = None) -> None:
+    """Fail the release when `twine check` rejects the artifacts, or when there are none."""
+    if not artifacts:
+        raise ReleaseError(
+            "no distribution artifacts to check; refusing to pass on nothing"
+        )
+    run([sys.executable, "-m", "twine", "check", *(str(p) for p in artifacts)], env=env)
+
+
 def release_distribution_artifacts(version: str) -> list[Path]:
     """Return exactly the current wheel and sdist, ignoring stale releases."""
     dist_dir = REPO_ROOT / "dist"
@@ -386,10 +399,6 @@ RELEASE_GATE_ENVIRONMENT = (
     "FORWARD_NETBOX_PATTERN_PARITY_UNVERIFIED",
     "FORWARD_NETBOX_HOST_PORT",
     "NETBOX_URL",
-)
-TEST_SUMMARY_RE = re.compile(r"^Ran (?P<count>\d+) tests? in ", re.MULTILINE)
-TEST_VERDICT_RE = re.compile(
-    r"^(?P<verdict>OK|FAILED)\b(?P<detail>[^\n]*)", re.MULTILINE
 )
 
 
@@ -418,27 +427,21 @@ def run_logged(cmd: list[str], *, env: dict[str, str], log_path: Path) -> int:
         return process.wait()
 
 
-def _gate_summary(log_text: str) -> dict:
-    """The test-count lines from a gate log, as numbers.
+RECORDED_DEGRADATIONS = {
+    "sensitive-pattern-parity-gap": "FORWARD_NETBOX_PATTERN_PARITY_UNVERIFIED",
+}
 
-    The authorization checker requires a digit and a retrospective outcome in
-    every evidence line; the counts are both, and they are the part an operator
-    used to transcribe by hand.
-    """
-    counts = [int(match.group("count")) for match in TEST_SUMMARY_RE.finditer(log_text)]
-    verdicts = [match.group("verdict") for match in TEST_VERDICT_RE.finditer(log_text)]
-    sbom = re.search(r"\b(?P<count>\d+) components?\b", log_text)
-    routes = re.search(
-        r"\b(?P<count>\d+) (?:authenticated )?(?:menu |detail )?routes?\b", log_text
+
+def _required_journeys() -> list[str]:
+    lines = (REPO_ROOT / "scripts/ui/required-journeys.txt").read_text().splitlines()
+    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+
+
+def _release_plan_text(version: str) -> str:
+    plans = sorted(
+        (REPO_ROOT / "docs" / "03_Plans" / "active").glob(f"*release-{version}*.md")
     )
-    return {
-        "test_runs": counts,
-        "tests_total": sum(counts),
-        "verdicts": verdicts,
-        "failed": any(verdict == "FAILED" for verdict in verdicts),
-        "sbom_components": int(sbom.group("count")) if sbom else None,
-        "routes": int(routes.group("count")) if routes else None,
-    }
+    return plans[0].read_text(encoding="utf-8") if plans else ""
 
 
 def _release_gate_environment() -> dict[str, str]:
@@ -448,7 +451,9 @@ def _release_gate_environment() -> dict[str, str]:
         "FORWARD_NETBOX_HOST_PORT": _available_loopback_port(),
         "FORWARD_NETBOX_POSTGRES_DATA_PATH": "netbox-postgres-data",
         "FORWARD_NETBOX_WORKER_AUTORELOAD": "0",
-        "NETBOX_VER": f"v{_tested_netbox_version()}",
+        "NETBOX_VER": _tested_netbox_tag(),
+        # Tells the legs they run in a release cut: a leg that cannot run fails.
+        "FORWARD_NETBOX_RELEASE_GATE": "1",
     }
     release_env["NETBOX_URL"] = (
         f"http://127.0.0.1:{release_env['FORWARD_NETBOX_HOST_PORT']}"
@@ -467,6 +472,21 @@ def _tested_netbox_version() -> str:
             "scripts/tested_runtime.py declares no TESTED_NETBOX_VERSION"
         )
     return match.group("version")
+
+
+def _tested_netbox_tag() -> str:
+    match = re.search(
+        r'^TESTED_NETBOX_PRERELEASE = "(?P<pre>[^"]*)"$',
+        TESTED_RUNTIME.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    pre = match.group("pre") if match else ""
+    return f"v{_tested_netbox_version()}" + (f"-{pre}" if pre else "")
+
+
+def _recorded_netbox_version() -> str:
+    """The runtime the authorization names: the image tag without its `v`."""
+    return _tested_netbox_tag().removeprefix("v")
 
 
 def _pinned_branching_version() -> str:
@@ -523,11 +543,17 @@ def stage_verify(version: str) -> None:
             for name in RELEASE_GATE_ENVIRONMENT
             if release_env.get(name)
         },
-        "netbox_version": _tested_netbox_version(),
+        "netbox_version": _recorded_netbox_version(),
         "branching_version": _pinned_branching_version(),
         "python_version": f"{sys.version_info.major}.{sys.version_info.minor}",
         "gate": None,
         "artifact": None,
+        # Gaps this cut carries on purpose; each must also be listed in the plan.
+        "degradations": [
+            name
+            for name, variable in RECORDED_DEGRADATIONS.items()
+            if release_env.get(variable)
+        ],
         # The content the gate runs against, so the tag push can prove the
         # tagged tree is this one instead of gating it a third time.
         "gated_tree_digest": gated_tree.working_tree_digest(version),
@@ -541,7 +567,6 @@ def stage_verify(version: str) -> None:
             "command": _evidence_command("ci", release_env, with_url=False),
             "exit_status": status,
             "log": str(gate_log.relative_to(REPO_ROOT)),
-            **_gate_summary(gate_log.read_text(encoding="utf-8")),
         }
         if status != 0:
             raise ReleaseError(f"release command failed with exit code {status}")
@@ -549,10 +574,7 @@ def stage_verify(version: str) -> None:
         record["wheel"] = next(
             artifact.name for artifact in artifacts if artifact.suffix == ".whl"
         )
-        run(
-            [sys.executable, "-m", "twine", "check", *(str(p) for p in artifacts)],
-            env=release_env,
-        )
+        twine_check(artifacts, env=release_env)
         artifact_log = logs / "invoke-artifact-test.log"
         status = run_logged(
             [sys.executable, "-m", "invoke", "artifact-test"],
@@ -563,10 +585,25 @@ def stage_verify(version: str) -> None:
             "command": _evidence_command("artifact-test", release_env, with_url=True),
             "exit_status": status,
             "log": str(artifact_log.relative_to(REPO_ROOT)),
-            **_gate_summary(artifact_log.read_text(encoding="utf-8")),
         }
         if status != 0:
             raise ReleaseError(f"release command failed with exit code {status}")
+        # The tree must be the one the gate recorded, and every number the
+        # authorization carries must come from a leg's own output.
+        try:
+            release_evidence.require_unchanged_during_gate(
+                before=record["gated_tree_digest"],
+                after=gated_tree.working_tree_digest(version),
+            )
+            record["evidence"] = release_evidence.summarize(
+                gate_log=gate_log.read_text(encoding="utf-8"),
+                artifact_log=artifact_log.read_text(encoding="utf-8"),
+                required_journeys=_required_journeys(),
+                recorded_degradations=set(record["degradations"]),
+                plan_text=_release_plan_text(version),
+            )
+        except release_evidence.EvidenceError as exc:
+            raise ReleaseError(f"the release evidence is incomplete: {exc}") from exc
         record["finished_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     finally:
         write_evidence_record(record)
@@ -735,6 +772,21 @@ def wait_for_required_workflows(
     return False
 
 
+def signing_preflight(version: str, *, record=None, repo_root=None, env=None) -> None:
+    """Refuse now what `stage_authorize` would refuse after the production merge.
+
+    Checks, against the committed HEAD, the same inputs `stage_authorize` signs. It never
+    signs, never writes, and never replaces the check `stage_authorize` runs itself.
+    """
+    attestation_inputs(
+        record if record is not None else read_evidence_record(version),
+        version=version,
+        evidence_base="HEAD",
+        repo_root=repo_root if repo_root is not None else REPO_ROOT,
+        env=env if env is not None else os.environ,
+    )
+
+
 def stage_publish(version: str, *, auto_finish: bool = False) -> None:
     print(f"[publish] rolling out v{version}")
     branch = f"release/{version}"
@@ -758,6 +810,8 @@ def stage_publish(version: str, *, auto_finish: bool = False) -> None:
     # Simulate the push-event harness gate (every commit's high-risk paths need a
     # plan file in the SAME commit) BEFORE pushing — avoids a failed-CI round-trip.
     run([sys.executable, "scripts/check_harness.py", "--base", REMOTE_RELEASE_REF])
+    # Nothing is pushed that stage_authorize would later refuse to sign.
+    signing_preflight(version)
     run(["git", "push", "--no-verify", "-u", "origin", branch])
     published_head = _capture(["git", "rev-parse", "HEAD"])
     if not wait_for_required_workflows(
@@ -1059,8 +1113,10 @@ def wait_for_release_workflow(
     return ""
 
 
-def _remote_annotated_tag_target(tag: str) -> str:
-    raw = _capture(
+def _remote_annotated_tag_target(tag: str) -> str | None:
+    """The commit a remote annotated tag peels to, or None when the remote has no such
+    tag. A failed lookup is an error: it is never read as "no tag"."""
+    raw = _capture_required(
         [
             "git",
             "ls-remote",
@@ -1068,7 +1124,8 @@ def _remote_annotated_tag_target(tag: str) -> str:
             "origin",
             f"refs/tags/{tag}",
             f"refs/tags/{tag}^{{}}",
-        ]
+        ],
+        purpose=f"looking up the remote tag {tag}",
     )
     refs = {
         fields[1]: fields[0]
@@ -1079,7 +1136,7 @@ def _remote_annotated_tag_target(tag: str) -> str:
     peeled_ref = f"{direct_ref}^{{}}"
     if direct_ref in refs and peeled_ref not in refs:
         raise ReleaseError(f"remote {tag} is not an annotated tag")
-    return refs.get(peeled_ref, "")
+    return refs.get(peeled_ref)
 
 
 def ensure_release_tag(tag: str, expected_commit: str) -> None:
@@ -1211,7 +1268,15 @@ def stage_finish(version: str) -> None:
     if not wait_for_required_workflows(head_commit, expected_branch=RELEASE_BRANCH):
         raise ReleaseError("Final main exact workflows did not all succeed")
     tag = f"v{version}"
-    ensure_release_tag(tag, head_commit)
+    attest_before_tag(
+        version,
+        tag,
+        head_commit,
+        repo_root=REPO_ROOT,
+        plan_text=_release_plan_path(version).read_text(encoding="utf-8"),
+        run_gh=release_epoch.run_gh,
+        create_tag=lambda: ensure_release_tag(tag, head_commit),
+    )
     conclusion = wait_for_release_workflow(version)
     if conclusion != "success":
         raise ReleaseError(
@@ -1687,16 +1752,13 @@ def render_release_authorization(record: dict, evidence_base: str) -> str:
             "re-run verify before authorizing"
         )
     version = record["version"]
-    runs = gate.get("test_runs") or []
-    counts = ", ".join(f"{count} tests OK" for count in runs) or "every suite OK"
-    sbom = artifact.get("sbom_components")
-    sbom_text = f"a validated SBOM of {sbom} components" if sbom else "a validated SBOM"
-    routes = artifact.get("routes")
-    routes_text = (
-        f"{routes} authenticated routes returning 200"
-        if routes
-        else "every installed route returning 200"
-    )
+    evidence = record.get("evidence")
+    if not evidence:
+        raise ReleaseError(
+            "the evidence record carries no parsed evidence; re-run verify before "
+            "authorizing"
+        )
+    evidence_text = release_evidence.describe(evidence)
     wheel = record.get("wheel", f"forward_netbox-{version}-py3-none-any.whl")
     lines = [
         "## Release Authorization",
@@ -1704,10 +1766,7 @@ def render_release_authorization(record: dict, evidence_base: str) -> str:
         f"- Evidence base commit: `{evidence_base}`",
         "",
         f"- [x] `final-tree-full-gate` - `{gate['command']}` passed on the final "
-        f"{version} tree with exit status 0: {counts} across "
-        f"{gate.get('tests_total', 0)} tests in total, and the upgrade leg "
-        "seeded under the previous release and upgraded onto the tested "
-        "runtime with its rows surviving.",
+        f"{version} tree with exit status 0: {evidence_text}.",
         "",
         "  The gated tree is the release tree apart from this authorization record,",
         "  which is Markdown in a single plan file and is appended after the gate by",
@@ -1725,8 +1784,9 @@ def render_release_authorization(record: dict, evidence_base: str) -> str:
         f"- [x] `exact-runtime-artifact` - `{artifact['command']}` passed with exit "
         f"status 0 against the installed `{wheel}` on NetBox "
         f"{record['netbox_version']}, Branching {record['branching_version']}, "
-        f"Python {record['python_version']}, with {routes_text}, all plugin "
-        f"migrations applying cleanly with no drift, and {sbom_text}.",
+        f"Python {record['python_version']}, with {evidence['routes']} routes "
+        f"returning 200 and {evidence['components']} components in the validated "
+        "SBOM.",
         "",
         "The optional evidence ids are not recorded. The release owner's 2026-07-27",
         "proportionality decision applies; see",
@@ -1734,6 +1794,111 @@ def render_release_authorization(record: dict, evidence_base: str) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+_ATTESTATION_FAILURES = (
+    release_epoch.AttestationError,
+    subprocess.CalledProcessError,
+    OSError,
+)
+
+
+GATE_TOOL_ENV = "FORWARD_NETBOX_GATE_TOOL"
+
+
+def attestation_inputs(
+    record: dict, *, version: str, evidence_base: str, repo_root, env
+):
+    """(legs, gate_tool) to sign, or a ReleaseError naming what is missing or differs.
+
+    Nothing is signed that the gate did not produce: the legs are the recorded evidence, the
+    gate tool is what the operator supplied, and the evidence base must be the tree the gate
+    covered.
+    """
+    legs = record.get("evidence")
+    if not legs:
+        raise ReleaseError(
+            "cannot sign the attestation: the evidence record carries no evidence; "
+            "re-run verify before authorizing"
+        )
+    gate_tool = (env.get(GATE_TOOL_ENV) or "").strip()
+    if not gate_tool:
+        raise ReleaseError(
+            f"cannot sign the attestation: {GATE_TOOL_ENV} is unset or empty; the "
+            "driver must supply the gate tool version; export it and re-run verify"
+        )
+    recorded = record.get("gated_tree_digest")
+    if not recorded:
+        raise ReleaseError(
+            "cannot sign the attestation: the evidence record has no gated_tree_digest"
+        )
+    try:
+        actual = release_epoch.tree_digest(repo_root, evidence_base, version)
+    except release_epoch.AttestationError as exc:
+        raise ReleaseError(f"cannot sign the attestation: {exc}") from exc
+    if actual != recorded:
+        raise ReleaseError(
+            "cannot sign the attestation: the evidence base tree "
+            f"{actual} is not the tree the gate covered {recorded}; "
+            "re-run verify on the branch that was gated (the release branch before "
+            "the merge, main after it), then continue"
+        )
+    return legs, gate_tool
+
+
+def attest_evidence(
+    plan_text: str,
+    *,
+    version: str,
+    evidence_base: str,
+    repo_root,
+    env,
+    legs,
+    gate_tool: str,
+) -> str:
+    """The plan with the signed attestation of the evidence base appended."""
+    try:
+        return release_epoch.sign_evidence(
+            plan_text,
+            repo=repo_root,
+            evidence_commit=evidence_base,
+            version=version,
+            legs=legs,
+            gate_tool=gate_tool,
+            env=env,
+        )
+    except _ATTESTATION_FAILURES as exc:
+        raise ReleaseError(
+            f"could not sign the attestation for v{version}: {exc}. "
+            "Fix that, then resume with the authorize stage."
+        ) from exc
+
+
+def attest_before_tag(
+    version: str,
+    tag: str,
+    head_commit: str,
+    *,
+    repo_root,
+    plan_text: str,
+    run_gh,
+    create_tag,
+):
+    """Verify the attestation, then create the tag; any refusal is a ReleaseError, with no tag."""
+    try:
+        release_epoch.verify_before_tag(
+            plan_text,
+            repo=repo_root,
+            tagged_commit=head_commit,
+            version=version,
+            run_gh=run_gh,
+        )
+    except _ATTESTATION_FAILURES as exc:
+        raise ReleaseError(
+            f"the attestation was refused before tagging {tag}: {exc}. "
+            "This run created no tag; fix that, then resume with the finish stage."
+        ) from exc
+    return create_tag()
 
 
 def stage_authorize(version: str) -> None:
@@ -1750,8 +1915,25 @@ def stage_authorize(version: str) -> None:
     text = plan_path.read_text(encoding="utf-8")
     if "## Release Authorization" in text:
         raise ReleaseError(f"{plan_path.name} already carries a Release Authorization")
-    run(["git", "checkout", "-B", evidence_branch, REMOTE_RELEASE_REF])
+    # Refuse before touching the checkout: a refusal must not reset the evidence branch.
+    legs, gate_tool = attestation_inputs(
+        record,
+        version=version,
+        evidence_base=evidence_base,
+        repo_root=REPO_ROOT,
+        env=os.environ,
+    )
     section = render_release_authorization(record, evidence_base)
+    run(["git", "checkout", "-B", evidence_branch, REMOTE_RELEASE_REF])
+    text = attest_evidence(
+        text,
+        version=version,
+        evidence_base=evidence_base,
+        repo_root=REPO_ROOT,
+        env=os.environ,
+        legs=legs,
+        gate_tool=gate_tool,
+    )
     plan_path.write_text(text.rstrip("\n") + "\n\n" + section, encoding="utf-8")
     run(["git", "add", str(plan_path.relative_to(REPO_ROOT))])
     run(["git", "commit", "-m", f"release: authorize v{version}"])
@@ -1776,6 +1958,7 @@ def stage_finish_unattended(version: str) -> None:
     production_branch = f"release/{version}"
     evidence_branch = f"{production_branch}-evidence"
     tag = f"v{version}"
+    signing_preflight(version)
     steps = (
         ("--finish (production)", lambda: stage_finish(version)),
         (

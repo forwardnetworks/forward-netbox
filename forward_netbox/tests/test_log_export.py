@@ -20,6 +20,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardOwnershipReconciliation
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.diagnostics import SAFE_FAILURE_LOG_PREFIX
 from forward_netbox.utilities.diagnostics import SAFE_WARNING_LOG_MESSAGE
 
@@ -34,6 +35,7 @@ class ForwardIngestionLogExportViewTest(TestCase):
             email="admin@example.com",
         )
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-log-export",
             type="saas",
             url="https://fwd.app",
@@ -237,6 +239,17 @@ class ForwardIngestionLogExportViewTest(TestCase):
         )
         permission.object_types.add(ObjectType.objects.get_for_model(ForwardIngestion))
         permission.users.add(user)
+        # The change diff is a row of its own model: seeing the ingestion does
+        # not show it.
+        response = self.client.get(urls[2], headers={"HX-Request": "true"})
+        self.assertEqual(response.status_code, 404)
+        diffs = ObjectPermission.objects.create(
+            name="View change diffs", actions=["view"]
+        )
+        diffs.object_types.add(ObjectType.objects.get_for_model(ChangeDiff))
+        diffs.users.add(user)
+        # Drop the permissions cached by the request above.
+        self.client.force_login(get_user_model().objects.get(pk=user.pk))
         for url in urls:
             with self.subTest(url=url):
                 response = self.client.get(url, headers={"HX-Request": "true"})
@@ -866,6 +879,7 @@ class SupportBundleTroubleshootingDepthTest(TestCase):
             email="bundle@example.com",
         )
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="bundle-depth-src",
             type="saas",
             url="https://fwd.app",

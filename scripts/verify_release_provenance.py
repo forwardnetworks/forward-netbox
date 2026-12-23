@@ -68,10 +68,10 @@ BOOTSTRAP_REQUIRED_FILES = (
 # request that changes the file; a release whose tree disagrees fails closed.
 BOOTSTRAP_FILE_DIGESTS = {
     "scripts/check_sensitive_content.py": (
-        "69ccf428f255bc158217e0cb3e167d44fe3dbb68f0dc3bb47bc26bf054e747a8"
+        "63b7fbe8ad444237a4acf47de530353086b4665998d7825eb0d1bf5baf4a7938"
     ),
     "scripts/sensitive_content.py": (
-        "769660482d01fb5c25484c4baeb21ee263e0c233a2a77db87f6f058a8f5fc6a0"
+        "888b93161234987b2f75155bfef86b4418adbba8adb6af87c55e594e0ef1d282"
     ),
 }
 # Gates run locally now. `invoke ci` and `invoke artifact-test` are recorded in

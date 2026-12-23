@@ -1,5 +1,7 @@
 # Validation Matrix
 
+Last reviewed: 2026-11-23
+
 Run the smallest gate that proves a change, then run the complete release gate
 before publishing.
 
@@ -37,7 +39,7 @@ is active or cannot be inspected.
 
 ## Exact Runtime
 
-Release evidence must use NetBox `4.6.5`, Branching `1.1.1`, Python `3.14`, and
+Release evidence must use NetBox `4.8.0-beta1`, Branching `1.3.0b1`, Python `3.14`, and
 the wheel built from the release commit. A fresh database must apply all NetBox,
 Branching, optional-plugin, and Forward NetBox migrations without model drift.
 

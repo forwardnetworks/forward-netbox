@@ -14,6 +14,7 @@ from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.diagnostics import ownership_conflict_reason
 from forward_netbox.utilities.diagnostics import safe_operation_failure
 from forward_netbox.utilities.ownership import OwnershipConflictError
@@ -163,6 +164,7 @@ class ScopeTagJobRecordsTheConflictReasonTest(TestCase):
 
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="conflict-src",
             type="saas",
             url="https://fwd.app",

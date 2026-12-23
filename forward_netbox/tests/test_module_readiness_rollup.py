@@ -4,6 +4,7 @@ from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.sync import ForwardSyncRunner
 
 
@@ -12,6 +13,7 @@ class ModuleReadinessRollupTest(TestCase):
 
     def _runner(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name=f"mr-src-{ForwardSource.objects.count()}",
             type="saas",
             url="https://fwd.app",

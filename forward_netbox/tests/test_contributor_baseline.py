@@ -16,6 +16,7 @@ from forward_netbox.models import ForwardContributorRelation
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.contributor_baseline import canonical_contributor_identity
 from forward_netbox.utilities.contributor_baseline import compatible_current_relation
 from forward_netbox.utilities.contributor_baseline import contributor_storage_summary
@@ -41,6 +42,7 @@ class ContributorBaselineCacheTest(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(username="contributor-cache-owner")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="contributor-cache-source",
             type="saas",
             url="https://fwd.app",

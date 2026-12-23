@@ -13,6 +13,7 @@ from forward_netbox.choices import ForwardSyncStatusChoices
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_device
 from forward_netbox.utilities.ownership import reconcile_sync_scope_tag_claims
 from forward_netbox.utilities.sync import ForwardSyncRunner
@@ -28,6 +29,7 @@ class DeviceScopeTaggingTest(TestCase):
         self, *, apply_scope_tags, include_tags=("Prod_Core",), include_match="any"
     ):
         return ForwardSource.objects.create(
+            tenant=default_tenant(),
             name=f"scope-src-{ForwardSource.objects.count()}",
             type="saas",
             url="https://fwd.app",

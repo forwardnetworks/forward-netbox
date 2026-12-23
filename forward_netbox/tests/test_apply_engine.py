@@ -21,6 +21,7 @@ from rq.timeouts import JobTimeoutException
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities import apply_engine as apply_engine_module
 from forward_netbox.utilities.apply_engine import ADAPTER_MODELS_WITHOUT_BLOCKER
 from forward_netbox.utilities.apply_engine import ADAPTER_REQUIRED_MODELS
@@ -36,6 +37,7 @@ from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_simple_mod
 class ForwardBulkOrmApplyEngineTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="apply-engine-source",
             type="saas",
             url="https://fwd.app",

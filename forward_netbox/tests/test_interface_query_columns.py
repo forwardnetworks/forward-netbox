@@ -18,6 +18,9 @@ INTERFACE_APPLY_COLUMNS = {
     "speed",
     "description",
     "parent",
+    # apply_engine drops pod rows by this flag before the interface apply
+    # (kubernetes_pod_rows.without_kubernetes_pod_rows).
+    "kubernetes_pod",
 }
 
 

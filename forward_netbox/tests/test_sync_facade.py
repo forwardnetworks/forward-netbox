@@ -14,6 +14,7 @@ from forward_netbox.choices import ForwardDiffFallbackModeChoices
 from forward_netbox.choices import ForwardSyncStatusChoices
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.forward_api import LATEST_COLLECTED_SNAPSHOT
 from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
 from forward_netbox.utilities.sync_facade import enqueue_sync_job
@@ -24,6 +25,7 @@ from forward_netbox.utilities.sync_facade import resolve_snapshot_id
 class ForwardSyncFacadeHelperTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-sync-facade",
             type="saas",
             url="https://fwd.app",

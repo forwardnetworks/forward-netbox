@@ -11,6 +11,7 @@ from forward_netbox.choices import ForwardSyncStatusChoices
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class OwnershipAuditCommandTest(TestCase):
@@ -67,6 +68,7 @@ class OwnershipAuditCommandTest(TestCase):
 
     def test_required_domains_without_reconciliation_fail_audit(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="ownership-audit-source",
             type="saas",
             url="https://fwd.app",

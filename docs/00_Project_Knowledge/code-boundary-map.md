@@ -75,7 +75,46 @@ This map assigns production behavior to the modules that implement it in 2.6.
 ## Branch Execution Boundary
 
 - Owner: `forward_netbox/utilities/single_branch_executor.py`
-- Staging primitive: `forward_netbox/utilities/branch_lifecycle.py`
+- Staging primitive: `forward_netbox/utilities/plan_item_apply.py`; the branch
+  change-log reads it measures with stay in
+  `forward_netbox/utilities/branch_lifecycle.py`, reached through
+  `forward_netbox/ports/unit_of_work.py`.
+- NetBox writers' calls back into the use cases: through
+  `forward_netbox/ports/writer_services.py` (wired in `writer_wiring.py`); the
+  constants they share with `sync_reporting.py` and `sync_routing_policy.py` live in
+  `forward_netbox/utilities/writer_constants.py` (domain), re-exported by
+  `forward_netbox/ports/writer_constants.py`.
+- Plain constants the use cases take from the NetBox writers (dependency-parent
+  tables, routing comment keys, the VRF-absent sentinel and others):
+  `forward_netbox/utilities/writer_shared_constants.py` (domain), re-exported to the
+  writers by `forward_netbox/ports/writer_shared_constants.py`; the apply-engine model
+  tables (bulk-ORM and COPY/SQL model sets, adapter blockers, classifications):
+  `forward_netbox/utilities/apply_engine_tables.py` (domain), re-exported to the engine
+  decision by `forward_netbox/ports/apply_engine_tables.py`.
+- Use cases' calls into the NetBox writers, one port per writer family (wired in
+  `writer_wiring.py`): the core models (`sync_core_models.py`: site, manufacturer,
+  platform, device role, device type) through `forward_netbox/ports/core_model_writer.py`;
+  the cables (`sync_cable.py`) through `forward_netbox/ports/cable_writer.py`; the
+  device and virtual-chassis rows (`sync_device.py`) through
+  `forward_netbox/ports/device_writer.py`; the interface, MAC-address and tagged-item rows
+  (`sync_interface.py`) through `forward_netbox/ports/interface_writer.py`; the
+  FHRP-group, IP-address, prefix, VLAN and VRF rows (`sync_ipam.py`) through
+  `forward_netbox/ports/ipam_writer.py`; the BGP, OSPF and peering rows
+  (`sync_routing_impl.py`, also re-exported by the `sync_routing.py` facade) through
+  `forward_netbox/ports/routing_writer.py`; the bulk ORM writers, lookup-key builders and
+  branch change emitter (`apply_engine_bulk.py`) through
+  `forward_netbox/ports/bulk_apply.py`; the lookup, upsert and shared row helpers
+  (`sync_primitives.py`) through `forward_netbox/ports/row_store.py`; the health page's
+  copy-SQL runtime check (`apply_engine_decision.py`) through
+  `forward_netbox/ports/copy_sql_runtime.py`; the engine decision and its summary
+  (`apply_engine.py`) through `forward_netbox/ports/apply_engine_selection.py`; the DLM rows
+  (`sync_dlm.py`) through `forward_netbox/ports/dlm_writer.py`; the inventory-item and
+  module rows (`sync_inventory_module.py`) through
+  `forward_netbox/ports/inventory_module_writer.py`; the guard-trigger SQL
+  (`device_guard_triggers.py`) through `forward_netbox/ports/device_guard_triggers.py`;
+  the sync-created type census (`sync_created_types.py`) through
+  `forward_netbox/ports/created_types.py`; and the optional-plugin registry
+  (`plugin_integrations/`) through `forward_netbox/ports/plugin_integrations.py`.
 - Responsibilities: provision exactly one branch and one ingestion, stage all
   dependency phases, preserve manual review, and hand auto-merge to the custom
   merge path.
@@ -92,7 +131,7 @@ This map assigns production behavior to the modules that implement it in 2.6.
 - Versioned set-based model specifications:
   `forward_netbox/utilities/fast_baseline_models.py`.
 - Direct plan-item primitive: `run_item_direct_to_main()` in
-  `forward_netbox/utilities/branch_lifecycle.py`.
+  `forward_netbox/utilities/plan_item_apply.py`.
 - Responsibilities: explicit disabled-by-default selection, exact runtime/model/
   row-shape admission, empty-destination and hook proof, transaction-time
   mutable recheck, atomic target plus durable-state finalization, and auditable
@@ -107,8 +146,9 @@ This map assigns production behavior to the modules that implement it in 2.6.
 
 ## Merge Boundary
 
-- Owner: `forward_netbox/utilities/merge.py`, `bulk_merge.py`, and
-  `ingestion_merge.py`
+- Owner: `forward_netbox/utilities/merge.py`, `bulk_merge.py`, `merge_flow.py`
+  (the merge flow of one ingestion), and `ingestion_merge.py` (signal
+  suppression, the job-schedule transaction, merged-branch cleanup)
 - Responsibilities: collapse and dependency-order ObjectChanges, batch apply,
   per-object savepoint fallback, issue capture, progress, strict partial-merge
   failure, retry counters, branch lifecycle, baseline advancement, and cleanup.
@@ -189,3 +229,52 @@ This map assigns production behavior to the modules that implement it in 2.6.
 - Required tests: no implicit live Forward calls on render, aggregate-only
   ownership evidence, support-bundle redaction, audit exit status, and drift
   refusal while merge or ownership work is incomplete.
+
+## Model Hooks And Ports Boundary
+
+- Owner: `forward_netbox/model_hooks.py`, `defaults.py`, `delete_guards.py`,
+  `hook_wiring.py` and `forward_netbox/ports/`
+- Responsibilities: the models call the work the framework asks of them (the
+  branch-gate check on delete, ownership release, secret encryption, model
+  checks) through the hook in `model_hooks.py`, which `hook_wiring.py` fills in
+  `ready()`; the use cases reach background jobs through `ports/job_dispatch.py`.
+  The change-control use cases reach the Forward workspace and prediction
+  adapters through `ports/forward_workspace.py`, and those adapters reach the
+  journal, the capability cache and the change models through
+  `ports/change_control.py` and `ports/change_models.py`; both registries are
+  filled from `change_control_wiring.py` in `ready()`.
+  The web views, forms, filtersets, the change API and the branch gate read the
+  domain's names through re-export ports (`ports/models.py`, `choices.py`,
+  `exceptions.py`, `diagnostics.py`, `validated_runtime.py`, `change_values.py`,
+  `web_values.py`; the decision record). The change page, the change API, the delete
+  signal and the branch page reach the workspace and prediction steps and the
+  branch gate through `ports/change_workflow.py`, filled from
+  `change_workflow_wiring.py` in `ready()`; the values they read live in
+  `change_control/workflow_values.py`.
+  The settings forms read the Forward client's plain values through `ports/defaults.py`
+  and `get_snapshots` through `ports/forward_api.py`, and the ingestion page reads the
+  protecting-references check through `ports/branch_merge.py`.
+  The domain imports no use-case or adapter module.
+  The management commands and `jobs.py` take the domain's models, choices, exceptions, diagnostics helpers and the
+  validation-org query helper from re-export ports (`ports/models.py`,
+  `ports/choices.py`, `ports/exceptions.py`, `ports/diagnostics.py`,
+  `ports/validation_org_query.py`), not from
+  the domain modules. The REST API (`api/`) and GraphQL modules do the same, and take
+  the change-control choice sets and `branch_blocker` from `ports/change_control_choices.py`
+  and `ports/branch_link.py`.
+  `filtersets.py`, `tables.py`, `signals.py` and `template_content.py` take theirs
+  from the same ports.
+  The REST API's 18 view sets get their filter sets from `filter_set_wiring.py`, which
+  `ready()` runs (before that their `filterset_class` is `None`), and the webhook asks
+  `ports/job_dispatch.py` whether a sync has an active job: `api/` imports neither
+  `filtersets.py` nor `jobs.py`.
+  `web_filter_set_wiring.py` does the same for the web views (`ready()` binds their filter
+  sets last, after the job dispatch and web-job ports), and the buttons that queue jobs reach
+  them through `ports/web_jobs.py`. `utilities/dependency_preview.py` holds the dependency
+  preview the web layer and the job both use; the Kubernetes steps reach the device-file read
+  and the ownership rules through `ports/device_files.py` and `ports/kubernetes_ownership.py`.
+  Because `ready()` now imports `views.py` (with `forms` and `tables`), an import error there
+  also stops workers and `migrate`, not only the web pages.
+- Required tests: an empty hook or port refuses and never imports its
+  implementation, each hooked model method keeps its name and arguments, and a
+  test that replaces a moved function still changes what runs.

@@ -26,7 +26,9 @@ from forward_netbox.models import ForwardOwnershipReconciliation
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardValidationRun
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.branch_budget import BranchPlanItem
+from forward_netbox.utilities.dependency_preview import _dependency_dry_run_payload
 from forward_netbox.utilities.health import live_data_file_health_check
 from forward_netbox.utilities.health import live_source_health_check
 from forward_netbox.utilities.health import sync_health_summary
@@ -36,7 +38,6 @@ from forward_netbox.utilities.health_checks import query_drift_check_message
 from forward_netbox.utilities.query_binding import NQELibraryWritePermissionError
 from forward_netbox.utilities.query_fetch_execution import ForwardModelResult
 from forward_netbox.utilities.query_registry import read_compiled_builtin_query_source
-from forward_netbox.views import _dependency_dry_run_payload
 
 
 BGP_PLUGIN_CONFIG = {
@@ -119,6 +120,7 @@ class ForwardSyncHealthTest(TestCase):
             email="health-admin@example.com",
         )
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="health-source",
             type="saas",
             url="https://fwd.app",
@@ -1662,6 +1664,7 @@ class ForwardSyncHealthTest(TestCase):
 
     def _sync_with_source_parameters(self, name, source_parameters):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name=f"{name}-source",
             type="saas",
             url="https://fwd.app",
@@ -1764,6 +1767,7 @@ class DLMDependencyReadinessCheckTest(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="dlm-ready-src",
             type="saas",
             url="https://fwd.app",
@@ -1873,6 +1877,7 @@ class EnabledMapModelNotSelectedTest(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="darkmap-src",
             type="saas",
             url="https://fwd.app",

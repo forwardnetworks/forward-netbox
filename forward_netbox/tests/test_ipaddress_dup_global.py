@@ -12,6 +12,7 @@ from ipam.models import IPAddress
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.sync import ForwardSyncRunner
 from forward_netbox.utilities.sync_ipam import apply_ipam_ipaddress
 
@@ -23,6 +24,7 @@ class IpAddressDuplicateGlobalTest(TestCase):
 
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="dup-src",
             type="saas",
             url="https://fwd.app",

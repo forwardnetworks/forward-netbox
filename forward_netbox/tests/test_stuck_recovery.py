@@ -17,6 +17,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardOwnershipReconciliation
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.stuck_recovery import classify_stuck_sync
 from forward_netbox.utilities.stuck_recovery import FORWARD_STUCK_MERGE_REQUEUE_LIMIT
 from forward_netbox.utilities.stuck_recovery import recover_stuck_sync
@@ -30,6 +31,7 @@ class StuckRecoveryTest(TestCase):
 
         cls.user = get_user_model().objects.create_user(username="stuck-user")
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="stuck-src",
             type="saas",
             url="https://fwd.app",
@@ -139,9 +141,9 @@ class StuckRecoveryTest(TestCase):
                 return_value=False,
             ),
             patch(
-                "forward_netbox.utilities.ingestion_merge.latest_processed_catchup_decision",
+                "forward_netbox.utilities.merge_flow.latest_processed_catchup_decision",
                 return_value={"should_queue": False},
-            ),
+            ) as decision,
             patch(
                 "forward_netbox.jobs._enqueue_post_sync_overlays",
                 return_value={"scheduled": True},
@@ -153,6 +155,9 @@ class StuckRecoveryTest(TestCase):
         self.assertEqual(result["action"], "finalized_merged_bookkeeping")
         sync.refresh_from_db()
         ingestion.refresh_from_db()
+        # Closing out leaves the catch-up pending until ownership converges.
+        decision.assert_not_called()
+        self.assertEqual(ingestion.catchup_status, ForwardCatchupStatusChoices.PENDING)
         self.assertEqual(sync.status, ForwardSyncStatusChoices.COMPLETED)
         self.assertTrue(ingestion.baseline_ready)
 
@@ -559,9 +564,9 @@ class StuckRecoveryTest(TestCase):
                 return_value=False,
             ),
             patch(
-                "forward_netbox.utilities.ingestion_merge.latest_processed_catchup_decision",
+                "forward_netbox.utilities.merge_flow.latest_processed_catchup_decision",
                 return_value={"should_queue": False},
-            ),
+            ) as decision,
             patch(
                 "forward_netbox.jobs._enqueue_post_sync_overlays",
                 return_value={"scheduled": True},
@@ -582,6 +587,9 @@ class StuckRecoveryTest(TestCase):
         dead.refresh_from_db()
         self.assertTrue(ingestion.baseline_ready)
         self.assertIsNone(ingestion.branch)
+        # Recovery leaves the catch-up pending until ownership converges.
+        decision.assert_not_called()
+        self.assertEqual(ingestion.catchup_status, ForwardCatchupStatusChoices.PENDING)
         self.assertEqual(sync.status, ForwardSyncStatusChoices.COMPLETED)
         self.assertEqual(dead.status, JobStatusChoices.STATUS_COMPLETED)
 
@@ -652,7 +660,7 @@ class StuckRecoveryTest(TestCase):
                 return_value=False,
             ),
             patch(
-                "forward_netbox.utilities.ingestion_merge.reconcile_ingestion_catchup",
+                "forward_netbox.utilities.merge_flow.reconcile_ingestion_catchup",
                 return_value={"should_queue": True, "job_id": 992},
             ) as retry,
         ):

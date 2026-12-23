@@ -15,7 +15,7 @@ shapes.
 
 | Endpoint | Model | Notes |
 | --- | --- | --- |
-| `/api/plugins/forward/source/` | Forward source | Connection + sync-scope config. |
+| `/api/plugins/forward/source/` | Forward source | Connection + sync-scope config. Send the Forward base URL as `forward_url`; `url` is the object's own API link. |
 | `/api/plugins/forward/sync/` | Forward sync | A configured sync; triggerable (see actions). |
 | `/api/plugins/forward/ingestion/` | Ingestion run | One executed sync run + its results. |
 | `/api/plugins/forward/ingestion-issues/` | Ingestion issue | Per-run diagnostics. |

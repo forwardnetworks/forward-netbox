@@ -29,6 +29,7 @@ from forward_netbox.utilities.config_backup import ConfigBackupError
 from forward_netbox.utilities.config_backup import run_config_backup
 from forward_netbox.utilities.health import config_backup_delivery_bundle_payload
 from forward_netbox.utilities.health import config_backup_delivery_state
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 ROWS = [
     {"name": "fwd-router-1", "config": "hostname router-1\n"},
@@ -104,6 +105,7 @@ class FolderTestBase(TestCase):
         )
         user = get_user_model().objects.create_user(username="folder-owner")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="folder-source",
             type="saas",
             url="https://fwd.app",

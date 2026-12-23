@@ -17,6 +17,7 @@ from netbox_branching.utilities import activate_branch
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.tests.test_primary_ip_integration import provision_branch
 from forward_netbox.utilities.merge import merge_branch
 
@@ -28,6 +29,7 @@ class MergeLogsRoutingDeletesTest(TransactionTestCase):
         self.request.user = self.user
         self.PrefixList = apps.get_model("netbox_routing", "PrefixList")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="mrd-src",
             type="saas",
             url="https://fwd.app",

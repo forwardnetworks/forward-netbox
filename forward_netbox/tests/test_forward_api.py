@@ -131,11 +131,11 @@ class ForwardClientTest(TestCase):
         self.assertEqual(summary["http_transport_failures"], 1)
 
     def test_get_networks_filters_incomplete_rows_and_builds_a_label(self):
-        self.client._sdk_client.networks.list = Mock(
+        self.client._sdk_client.call = Mock(
             return_value=[
-                SimpleNamespace(id="net-1", name="Lab"),
-                SimpleNamespace(id="", name="No id"),
-                SimpleNamespace(id="net-2", name=""),
+                {"id": "net-1", "name": "Lab"},
+                {"id": "", "name": "No id"},
+                {"id": "net-2", "name": ""},
             ]
         )
 
@@ -147,7 +147,7 @@ class ForwardClientTest(TestCase):
         )
         # Cached on the second call: the SDK is not called again.
         forward_api_impl.get_networks(self.client)
-        self.client._sdk_client.networks.list.assert_called_once_with()
+        self.client._sdk_client.call.assert_called_once_with("getNetworks")
 
     def test_get_snapshots_normalizes_sdk_snapshots_into_the_plugins_own_shape(self):
         self.client._sdk_client.snapshots.list = Mock(
@@ -415,8 +415,8 @@ class ForwardClientTest(TestCase):
         self.assertIn("forward-api-rate-limit", key)
 
     def test_network_and_head_commit_reads_are_cached_per_client(self):
-        self.client._sdk_client.networks.list = Mock(
-            return_value=[SimpleNamespace(id="network-1", name="Network 1")]
+        self.client._sdk_client.call = Mock(
+            return_value=[{"id": "network-1", "name": "Network 1"}]
         )
         self.client._sdk_client.nqe.repo.head_commit_id = Mock(return_value="commit-1")
 
@@ -429,7 +429,7 @@ class ForwardClientTest(TestCase):
             self.client,
         )
 
-        self.client._sdk_client.networks.list.assert_called_once_with()
+        self.client._sdk_client.call.assert_called_once_with("getNetworks")
         self.client._sdk_client.nqe.repo.head_commit_id.assert_called_once_with()
         self.assertEqual(networks_first, networks_second)
         self.assertEqual(head_first, head_second)
@@ -460,10 +460,10 @@ class ForwardClientTest(TestCase):
                 },
             )
         )
-        client_one._sdk_client.networks.list = Mock(
-            return_value=[SimpleNamespace(id="network-1", name="Network 1")]
+        client_one._sdk_client.call = Mock(
+            return_value=[{"id": "network-1", "name": "Network 1"}]
         )
-        client_two._sdk_client.networks.list = Mock(
+        client_two._sdk_client.call = Mock(
             side_effect=AssertionError("shared cache should avoid second request")
         )
 
@@ -475,8 +475,8 @@ class ForwardClientTest(TestCase):
             second = forward_api_impl.get_networks(client_two)
 
         self.assertEqual(first, second)
-        self.assertEqual(client_one._sdk_client.networks.list.call_count, 1)
-        self.assertEqual(client_two._sdk_client.networks.list.call_count, 0)
+        self.assertEqual(client_one._sdk_client.call.call_count, 1)
+        self.assertEqual(client_two._sdk_client.call.call_count, 0)
         self.assertEqual(first[0]["label"], "Network 1 (network-1)")
 
     def test_shared_query_cache_generation_invalidates_after_mutation(self):

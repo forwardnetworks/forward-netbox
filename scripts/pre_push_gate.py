@@ -58,8 +58,77 @@ def choose_tier(refs, *, env, tag_tree_check=gated_tree.check_ref):
     return "quick", "a push runs the quick tier; the release cut runs the full gate"
 
 
+ZERO_SHA = "0" * 40
+
+
+def tree_mismatch(refs, *, head, dirty):
+    """Why the gate cannot test what is being pushed, or "" when it can.
+
+    The gate runs against the working tree, so it only proves the pushed commit when
+    HEAD is that commit and nothing is uncommitted."""
+    pushed = [r for r in refs if r["local_sha"] != ZERO_SHA]
+    if not pushed:
+        return ""
+    if any(r["local_sha"] != head for r in pushed):
+        return "HEAD is not the commit being pushed; check it out so the gate tests the pushed commit"
+    if dirty:
+        return "uncommitted changes in the working tree; the gate would test them, not the pushed commit"
+    return ""
+
+
+def sensitive_ref_names(refs, patterns):
+    """Branch and tag names, local and remote, that match a customer or local pattern."""
+    from scripts.sensitive_content import scan_name
+
+    blocked = []
+    for ref in refs:
+        for key in ("local_ref", "remote_ref"):
+            name = ref.get(key) or ""
+            if (
+                name
+                and name != "(delete)"
+                and scan_name(name, kind="ref name", patterns=patterns)
+                and name not in blocked
+            ):
+                blocked.append(name)
+    return blocked
+
+
+def _git_out(*args):
+    return subprocess.run(
+        ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False
+    ).stdout.strip()
+
+
 def main() -> int:
-    tier, reason = choose_tier(parse_refs(sys.stdin.read()), env=os.environ)
+    refs = parse_refs(sys.stdin.read())
+    mismatch = tree_mismatch(
+        refs,
+        head=_git_out("rev-parse", "HEAD"),
+        dirty=bool(_git_out("status", "--porcelain", "--untracked-files=no")),
+    )
+    if mismatch:
+        print(f"[forward-netbox] pre-push gate refused: {mismatch}", file=sys.stderr)
+        return 1
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from scripts.sensitive_content import load_sensitive_patterns
+    from scripts.sensitive_content import require_local_patterns
+
+    try:
+        require_local_patterns(REPO_ROOT)
+    except ValueError as exc:
+        print(f"[forward-netbox] pre-push gate refused: {exc}", file=sys.stderr)
+        return 1
+    blocked = sensitive_ref_names(refs, load_sensitive_patterns(REPO_ROOT))
+    if blocked:
+        print(
+            "[forward-netbox] pre-push gate refused: sensitive ref name(s): "
+            + ", ".join(blocked),
+            file=sys.stderr,
+        )
+        return 1
+    tier, reason = choose_tier(refs, env=os.environ)
     task = "ci" if tier == "full" else "ci-quick"
     print(f"[forward-netbox] pre-push gate: invoke {task} ({reason})", flush=True)
     return subprocess.run(["invoke", task], cwd=REPO_ROOT).returncode

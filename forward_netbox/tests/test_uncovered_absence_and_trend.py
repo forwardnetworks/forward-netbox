@@ -31,6 +31,7 @@ from forward_netbox.models import ForwardDeviceIdentity
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.health import sync_health_summary
 from forward_netbox.utilities.scope_reconciliation import compute_scope_reconciliation
 from forward_netbox.utilities.scope_reconciliation import UNCOVERED_TAG_SLUG
@@ -39,6 +40,7 @@ from forward_netbox.utilities.scope_reconciliation import UNCOVERED_TAG_SLUG
 class _Fixture(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="why-src",
             type="saas",
             url="https://fwd.app",
