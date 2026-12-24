@@ -5,7 +5,7 @@ from ipaddress import ip_network
 
 from rq.timeouts import JobTimeoutException
 
-from .forward_api import run_nqe_query
+from ..ports.forward_api import run_nqe_query
 from .query_registry import aci_source_readiness_query
 from .query_registry import ACI_SOURCE_READINESS_QUERY_NAME
 from .query_registry import ipaddress_unassignable_diagnostic_query

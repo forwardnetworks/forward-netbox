@@ -5,9 +5,10 @@ from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 from django.db import DatabaseError
 
-from forward_netbox.exceptions import ForwardSyncError
-from forward_netbox.models import ForwardSync
+from forward_netbox.ports.exceptions import ForwardSyncError
+from forward_netbox.ports.models import ForwardSync
 from forward_netbox.utilities.fast_baseline import fast_baseline_preflight
+from forward_netbox.utilities.tenancy import find_by_name
 
 
 class Command(BaseCommand):
@@ -19,6 +20,11 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument(
+            "--tenant",
+            default="",
+            help="Tenant name, when two tenants use the same source or sync name.",
+        )
+        parser.add_argument(
             "--sync",
             required=True,
             help="ForwardSync primary key or exact name.",
@@ -29,22 +35,18 @@ class Command(BaseCommand):
             help="Exit non-zero when any eligibility condition fails.",
         )
 
-    def _resolve_sync(self, value):
+    def _resolve_sync(self, value, tenant=""):
         if str(value).isdigit():
             sync = ForwardSync.objects.filter(pk=int(value)).first()
             if sync is not None:
                 return sync
-        matches = list(ForwardSync.objects.filter(name=value)[:2])
-        if len(matches) == 1:
-            return matches[0]
-        if not matches:
+        sync = find_by_name(ForwardSync, value, tenant)
+        if sync is None:
             raise CommandError("No Forward sync matched --sync.")
-        raise CommandError(
-            "Multiple Forward syncs matched --sync; use its primary key."
-        )
+        return sync
 
     def handle(self, *args, **options):
-        sync = self._resolve_sync(options["sync"])
+        sync = self._resolve_sync(options["sync"], options.get("tenant"))
         try:
             report = fast_baseline_preflight(sync=sync)
         except (DatabaseError, ForwardSyncError, RuntimeError, SyncError) as exc:

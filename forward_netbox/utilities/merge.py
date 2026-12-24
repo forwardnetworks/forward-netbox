@@ -17,14 +17,16 @@ from typing import TYPE_CHECKING
 
 from core.exceptions import SyncError
 from core.models import ObjectChange as ObjectChange_
-from django.db import DEFAULT_DB_ALIAS, transaction
+from django.db import DEFAULT_DB_ALIAS
+from django.db import transaction
 from django.db.models import Count
 from django.db.models.signals import post_save
 from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
 from netbox.context_managers import event_tracking
-from netbox_branching.choices import BranchEventTypeChoices, BranchStatusChoices
+from netbox_branching.choices import BranchEventTypeChoices
+from netbox_branching.choices import BranchStatusChoices
 from netbox_branching.merge_strategies import get_merge_strategy
 from netbox_branching.models import Branch
 from netbox_branching.models import BranchEvent
@@ -32,30 +34,32 @@ from netbox_branching.signals import post_merge
 from netbox_branching.utilities import record_applied_change
 from rq.timeouts import JobTimeoutException
 
-from ..choices import ForwardIngestionPhaseChoices
-from ..exceptions import ForwardPartialMergeError
-from ..models import ForwardIngestionIssue
-from .search_batching import keep_job_query_cache
-from .sync_events import reset_delete_signal_memory
-from .bulk_delete import lock_related_writes_for_delete
+from ..ports.choices import ForwardIngestionPhaseChoices
+from ..ports.diagnostics import describe_failure
+from ..ports.diagnostics import diagnostic_shape
+from ..ports.diagnostics import exception_type
+from ..ports.diagnostics import is_caused_rule_rejection
+from ..ports.diagnostics import safe_operation_failure
+from ..ports.diagnostics import structured_failure_diagnosis
+from ..ports.diagnostics import with_raise_site
+from ..ports.exceptions import ForwardDependencySkipError
+from ..ports.exceptions import ForwardPartialMergeError
+from ..ports.merge_services import checkpoint_merge_attempt
+from ..ports.merge_services import initialize_merge_attempt
+from ..ports.merge_services import keep_job_query_cache
+from ..ports.merge_services import mark_merge_attempt_applied
+from ..ports.merge_services import profile_scope
+from ..ports.merge_services import reset_delete_signal_memory
+from ..ports.merge_services import set_based_merge_decision
+from ..ports.models import ForwardIngestionIssue
+from ..ports.tenancy import tenant_scope
+from ..ports.unit_of_work import lock_related_writes_for_delete
 from .bulk_merge import _ApplyOneFailure
 from .bulk_merge import bulk_merge_changes
-from .diagnostics import describe_failure
-from .diagnostics import diagnostic_shape
-from .diagnostics import exception_type
-from .diagnostics import is_caused_rule_rejection
-from .diagnostics import safe_operation_failure
-from .diagnostics import structured_failure_diagnosis
-from .diagnostics import with_raise_site
-from .merge_observability import checkpoint_merge_attempt
-from .merge_observability import initialize_merge_attempt
-from .merge_observability import mark_merge_attempt_applied
-from .merge_profiling import profile_scope
-from .merge_set_based import set_based_merge_decision
 
 if TYPE_CHECKING:
-    from ..models import ForwardIngestion
-    from ..utilities.logging import SyncLogging
+    from ..ports.models import ForwardIngestion
+    from ..ports.merge_services import SyncLog as SyncLogging
 
 logger = logging.getLogger("forward_netbox.merge")
 
@@ -145,6 +149,14 @@ def _row_identity(pk, change_data):
     }
 
 
+def _is_tenant_hold(exc) -> bool:
+    """True for a delete the merge withheld because another owner's row is on it."""
+    return (
+        isinstance(exc, ForwardDependencySkipError)
+        and exc.reason == tenant_scope.get().HELD_REASON
+    )
+
+
 class _MergeIssueRecorder:
     """Record merge-time change failures as ForwardIngestionIssue rows."""
 
@@ -172,8 +184,14 @@ class _MergeIssueRecorder:
         # from the same exception - two evaluations of the same question, both
         # discarded, so nothing downstream could tell a skipped row from a
         # failed one.
-        skipped = _is_destination_rule_rejection(exc)
-        if skipped:
+        held = _is_tenant_hold(exc)
+        skipped = held or _is_destination_rule_rejection(exc)
+        if held:
+            message = (
+                f"{message} Held by another owner: the row was kept, and this "
+                "does not hold the baseline back."
+            )
+        elif skipped:
             # The issue list is where an operator actually looks, and a row that
             # was skipped reads there exactly like one that will be retried.
             # Keep the machine-readable prefix; state the disposition after it.
@@ -542,6 +560,7 @@ def merge_branch(
     progress_merged = 0
     progress_failed = 0
     progress_unsatisfiable = 0
+    progress_held = 0
     model_progress = defaultdict(lambda: {"merged": 0, "failed": 0})
     progress_started_at = time.monotonic()
     last_heartbeat_at = time.monotonic()
@@ -583,7 +602,7 @@ def merge_branch(
                         owner="ours",
                         rows=1,
                     ):
-                        from .ownership import (
+                        from ..ports.merge_services import (
                             release_authoritative_device_delete_ownership,
                         )
 
@@ -622,7 +641,7 @@ def merge_branch(
             return _ApplyOneFailure(exc)
 
     def _record_failed(collapsed_change, exc):
-        nonlocal progress_failed, progress_unsatisfiable
+        nonlocal progress_failed, progress_unsatisfiable, progress_held
         nonlocal last_heartbeat_at, last_log_at
         model_string = _model_string(collapsed_change.model_class)
         key = getattr(collapsed_change, "key", None)
@@ -639,6 +658,8 @@ def merge_branch(
         )
         if unsatisfiable:
             progress_unsatisfiable += 1
+        if _is_tenant_hold(exc):
+            progress_held += 1
         progress_failed += 1
         model_progress[model_string]["failed"] += 1
         if sync_logger:
@@ -800,9 +821,17 @@ def merge_branch(
         }
 
     if unsatisfiable:
+        held = min(progress_held, unsatisfiable)
+        reasons = []
+        if unsatisfiable - held:
+            reasons.append(
+                f"{unsatisfiable - held} row(s) were rejected by NetBox validation "
+                "rules and skipped"
+            )
+        if held:
+            reasons.append(f"{held} delete(s) were held by another owner")
         skipped_note = (
-            f"{unsatisfiable} row(s) were rejected by NetBox validation rules "
-            "and skipped; they remain recorded as ingestion issues."
+            f"{'; '.join(reasons)}; they remain recorded as ingestion issues."
         )
         logger.warning(skipped_note)
         if sync_logger:

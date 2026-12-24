@@ -172,7 +172,7 @@ class PreviewRunner:
 
     def _model_field_values(self, model, values):
         """Pure: drops values for fields the model does not carry. No queries."""
-        from .sync_primitives import model_field_values
+        from ..ports.row_store import model_field_values
 
         return model_field_values(model, values)
 
@@ -192,7 +192,7 @@ class PreviewRunner:
         run. Resolved lazily and memoised, because it costs a spec lookup and
         only the adapter models ask.
         """
-        from .sync_primitives import coalesce_sets_for
+        from ..ports.row_store import coalesce_sets_for
 
         if model_string not in self._model_coalesce_fields:
             self._model_coalesce_fields[model_string] = self._resolved_coalesce_fields(
@@ -272,7 +272,7 @@ class PreviewRunner:
         return False
 
     def _lookup_device_by_name(self, device_name):
-        from .sync_primitives import lookup_device_by_name
+        from ..ports.row_store import lookup_device_by_name
 
         return lookup_device_by_name(self, device_name)
 
@@ -288,7 +288,7 @@ class PreviewRunner:
     def _content_type_for(self, model):
         # Read-only: a cached ContentType lookup, which the macaddress path
         # needs to compare an existing assignment against the incoming one.
-        from .sync_primitives import content_type_for
+        from ..ports.row_store import content_type_for
 
         return content_type_for(self, model)
 
@@ -314,22 +314,22 @@ class PreviewRunner:
         `test_preview_runner_satisfies_the_priming_contract` now asserts the
         whole attribute surface rather than one model's slice of it.
         """
-        from .sync_primitives import optional_model
+        from ..ports.row_store import optional_model
 
         return optional_model(app_label, model_name, model_string)
 
     def _get_unique_or_raise(self, model, lookup):
-        from .sync_primitives import get_unique_or_raise
+        from ..ports.row_store import get_unique_or_raise
 
         return get_unique_or_raise(self, model, lookup)
 
     def _lookup_interface(self, device, interface_name):
-        from .sync_primitives import lookup_interface
+        from ..ports.row_store import lookup_interface
 
         return lookup_interface(self, device, interface_name)
 
     def _get_device_by_name(self, device_name):
-        from .sync_primitives import get_device_by_name
+        from ..ports.row_store import get_device_by_name
 
         return get_device_by_name(self, device_name)
 
@@ -422,12 +422,16 @@ class PreviewRunner:
         which makes NetBox core instantiate component rows), and a preview never
         saves.
         """
-        from .sync_primitives import _authoritative_update_values
-        from .sync_primitives import _dedupe_lookups
-        from .sync_primitives import _model_field_value_matches
-        from .sync_primitives import coalesce_lookup
-        from .sync_primitives import get_unique_or_raise
-        from .sync_primitives import m2m_link_changes
+        from ..ports.row_store import (
+            authoritative_update_values as _authoritative_update_values,
+        )
+        from ..ports.row_store import dedupe_lookups as _dedupe_lookups
+        from ..ports.row_store import (
+            model_field_value_matches as _model_field_value_matches,
+        )
+        from ..ports.row_store import coalesce_lookup
+        from ..ports.row_store import get_unique_or_raise
+        from ..ports.row_store import m2m_link_changes
 
         lookups = _dedupe_lookups(
             [coalesce_lookup(values, *coalesce_set) for coalesce_set in coalesce_sets]
@@ -489,9 +493,13 @@ class PreviewRunner:
         what WOULD happen, and records the field comparison on
         ``last_upsert_would_change``.
         """
-        from .sync_primitives import _authoritative_update_values
-        from .sync_primitives import _model_field_value_matches
-        from .sync_primitives import get_unique_or_raise
+        from ..ports.row_store import (
+            authoritative_update_values as _authoritative_update_values,
+        )
+        from ..ports.row_store import (
+            model_field_value_matches as _model_field_value_matches,
+        )
+        from ..ports.row_store import get_unique_or_raise
 
         usable = [lookup for lookup in (coalesce_lookups or []) if lookup]
         if not usable:
@@ -605,22 +613,22 @@ class PreviewRunner:
     # `IPAddress` directly, the same shape as the FHRP virtual IP.
 
     def _ensure_netbox_routing_bgppeer(self, row):
-        from .sync_routing_impl import ensure_netbox_routing_bgppeer
+        from ..ports.routing_writer import ensure_netbox_routing_bgppeer
 
         return ensure_netbox_routing_bgppeer(self, row, preview=True)
 
     def _ensure_bgp_address_family(self, row):
-        from .sync_routing_impl import ensure_bgp_address_family
+        from ..ports.routing_writer import ensure_bgp_address_family
 
         return ensure_bgp_address_family(self, row, preview=True)
 
     def _ensure_bgp_peer_address_family(self, row):
-        from .sync_routing_impl import ensure_bgp_peer_address_family
+        from ..ports.routing_writer import ensure_bgp_peer_address_family
 
         return ensure_bgp_peer_address_family(self, row, preview=True)
 
     def _ensure_ospf_instance(self, row):
-        from .sync_routing_impl import ensure_ospf_instance
+        from ..ports.routing_writer import ensure_ospf_instance
 
         return ensure_ospf_instance(self, row, preview=True)
 
@@ -631,12 +639,12 @@ class PreviewRunner:
         nothing else - no device, no VRF, no interface - so the impl function
         is already read-only under this runner as written.
         """
-        from .sync_routing_impl import ensure_ospf_area
+        from ..ports.routing_writer import ensure_ospf_area
 
         return ensure_ospf_area(self, row)
 
     def _ensure_ospf_interface(self, row):
-        from .sync_routing_impl import ensure_ospf_interface
+        from ..ports.routing_writer import ensure_ospf_interface
 
         return ensure_ospf_interface(self, row, preview=True)
 
@@ -647,12 +655,12 @@ class PreviewRunner:
         below it, which is already shimmed, so the impl function is read-only
         under this runner as written.
         """
-        from .sync_routing_impl import ensure_peering_relationship
+        from ..ports.routing_writer import ensure_peering_relationship
 
         return ensure_peering_relationship(self, row)
 
     def _lookup_module_bay(self, device, module_bay_name):
-        from .sync_primitives import lookup_module_bay
+        from ..ports.row_store import lookup_module_bay
 
         return lookup_module_bay(self, device, module_bay_name)
 
@@ -831,13 +839,13 @@ def _compare_adapter_rows(runner, rows, apply_row, *, uncomparable_outcomes=()):
 
 
 def _compare_extras_taggeditem(runner, rows):
-    from .sync_interface import apply_extras_taggeditem
+    from ..ports.interface_writer import apply_extras_taggeditem
 
     return _compare_adapter_rows(runner, rows, apply_extras_taggeditem)
 
 
 def _compare_dcim_cable(runner, rows):
-    from .sync_cable import apply_dcim_cable
+    from ..ports.cable_writer import apply_dcim_cable
 
     return _compare_adapter_rows(runner, rows, apply_dcim_cable)
 
@@ -864,13 +872,13 @@ def _dlm_comparisons():
     the role-keyed mapping lookup match the role's mapping to some OTHER
     platform - and it is in the ensure itself.
     """
-    from .sync_dlm import apply_netbox_dlm_cve
-    from .sync_dlm import apply_netbox_dlm_devicesoftware
-    from .sync_dlm import apply_netbox_dlm_hardwarenotice
-    from .sync_dlm import apply_netbox_dlm_inventoryitemroleplatform
-    from .sync_dlm import apply_netbox_dlm_inventoryitemsoftware
-    from .sync_dlm import apply_netbox_dlm_softwareversion
-    from .sync_dlm import apply_netbox_dlm_vulnerability
+    from ..ports.dlm_writer import apply_netbox_dlm_cve
+    from ..ports.dlm_writer import apply_netbox_dlm_devicesoftware
+    from ..ports.dlm_writer import apply_netbox_dlm_hardwarenotice
+    from ..ports.dlm_writer import apply_netbox_dlm_inventoryitemroleplatform
+    from ..ports.dlm_writer import apply_netbox_dlm_inventoryitemsoftware
+    from ..ports.dlm_writer import apply_netbox_dlm_softwareversion
+    from ..ports.dlm_writer import apply_netbox_dlm_vulnerability
 
     return {
         "netbox_dlm.softwareversion": apply_netbox_dlm_softwareversion,
@@ -912,13 +920,13 @@ def _peering_comparisons():
     `netbox_peering_manager.peeringsession` belongs here rather than with its
     own plugin: it has no chain of its own, only the BGP peer beneath it.
     """
-    from .sync_routing_impl import apply_netbox_peering_manager_peeringsession
-    from .sync_routing_impl import apply_netbox_routing_bgpaddressfamily
-    from .sync_routing_impl import apply_netbox_routing_bgppeer
-    from .sync_routing_impl import apply_netbox_routing_bgppeeraddressfamily
-    from .sync_routing_impl import apply_netbox_routing_ospfarea
-    from .sync_routing_impl import apply_netbox_routing_ospfinstance
-    from .sync_routing_impl import apply_netbox_routing_ospfinterface
+    from ..ports.routing_writer import apply_netbox_peering_manager_peeringsession
+    from ..ports.routing_writer import apply_netbox_routing_bgpaddressfamily
+    from ..ports.routing_writer import apply_netbox_routing_bgppeer
+    from ..ports.routing_writer import apply_netbox_routing_bgppeeraddressfamily
+    from ..ports.routing_writer import apply_netbox_routing_ospfarea
+    from ..ports.routing_writer import apply_netbox_routing_ospfinstance
+    from ..ports.routing_writer import apply_netbox_routing_ospfinterface
     from .sync_routing_policy import apply_netbox_routing_communitylistentry
     from .sync_routing_policy import apply_netbox_routing_prefixlistentry
     from .sync_routing_policy import apply_netbox_routing_routemapentry
@@ -944,13 +952,13 @@ def _peering_comparisons():
 
 
 def _compare_dcim_module(runner, rows):
-    from .sync_inventory_module import apply_dcim_module
+    from ..ports.inventory_module_writer import apply_dcim_module
 
     return _compare_adapter_rows(runner, rows, apply_dcim_module)
 
 
 def _compare_ipam_fhrpgroup(runner, rows):
-    from .sync_ipam import apply_ipam_fhrpgroup
+    from ..ports.ipam_writer import apply_ipam_fhrpgroup
 
     return _compare_adapter_rows(runner, rows, apply_ipam_fhrpgroup)
 
@@ -969,8 +977,8 @@ def _compare_dcim_inventoryitem(runner, rows):
     `_dependency_model_result_summary`), so these rows now feed it instead of
     declining the model.
     """
-    from .sync_inventory_module import MODULE_NATIVE_ROW_NOT_COMPARABLE
-    from .sync_inventory_module import apply_dcim_inventoryitem
+    from .writer_shared_constants import MODULE_NATIVE_ROW_NOT_COMPARABLE
+    from ..ports.inventory_module_writer import apply_dcim_inventoryitem
 
     counts = _compare_adapter_rows(
         runner,
@@ -1000,7 +1008,7 @@ def _compare_dcim_virtualchassis(runner, rows):
     out of place is an update. So the comparison goes through the adapter,
     exactly as the apply does in a branch.
     """
-    from .sync_device import apply_dcim_virtualchassis
+    from ..ports.device_writer import apply_dcim_virtualchassis
 
     return _compare_adapter_rows(runner, rows, apply_dcim_virtualchassis)
 
@@ -1013,13 +1021,13 @@ def _compare_dcim_platform(runner, rows):
     drift page. Their adapters resolve and upsert through runner methods the
     preview overrides, so the adapter loop measures them exactly.
     """
-    from .sync_core_models import apply_dcim_platform
+    from ..ports.core_model_writer import apply_dcim_platform
 
     return _compare_adapter_rows(runner, rows, apply_dcim_platform)
 
 
 def _compare_dcim_devicerole(runner, rows):
-    from .sync_core_models import apply_dcim_devicerole
+    from ..ports.core_model_writer import apply_dcim_devicerole
 
     return _compare_adapter_rows(runner, rows, apply_dcim_devicerole)
 
@@ -1129,7 +1137,8 @@ def compare_model_rows(sync, model_string, rows):
     failure mode here with a real consequence, because it would tell an operator
     they are in sync when nothing checked.
     """
-    from .apply_engine_bulk import bulk_orm_apply_simple_models
+    from ..ports.bulk_apply import bulk_orm_apply_simple_models
+    from .kubernetes_pod_rows import without_kubernetes_pod_rows
     from .row_collapsing import collapse_rows
 
     # The same collapse the apply performs, and for the same reason. If only
@@ -1155,10 +1164,11 @@ def compare_model_rows(sync, model_string, rows):
     # comparison - and those two are indistinguishable from here. So the
     # dispatcher answers instead, exactly as it does for a non-empty list: a
     # zero for a model it can compare, `None` for one it cannot.
-    from .sync_primitives import prime_dependency_lookup_caches
+    from ..ports.row_store import prime_dependency_lookup_caches
 
     runner = PreviewRunner(sync=sync)
-    rows = list(rows)
+    # A Kubernetes pod row is never written, so it is never drift either.
+    rows = without_kubernetes_pod_rows(runner, model_string, list(rows))
     # Prime the same dependency caches the apply primes, for the same reason.
     #
     # `apply_model_rows` calls this before handing rows to the classification

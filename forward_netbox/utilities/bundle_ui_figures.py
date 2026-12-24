@@ -28,6 +28,7 @@ FIGURES = (
     ("Out of scope (orphans)", "netbox_out_of_scope", ()),
     ("Empty orphan sites", "netbox_empty_orphan_site_count", ()),
     ("In scope, missing from NetBox", "forward_missing_in_netbox", ()),
+    ("Kubernetes pods (not synced)", "forward_kubernetes_pods_not_synced", ()),
     # The page shows the split, not the sum. The total is kept here, under a
     # label that cannot be read as the uncovered count, with its parts.
     ("Uncovered: created by this sync", "unmanaged.owned_untagged", ()),
@@ -196,3 +197,100 @@ def drift_table(report):
             }
         )
     return rows
+
+
+# The VMware card on the ingestion page, in its own words: the counts the opt-in VMware
+# sync stored for the run, under the labels the page shows, so a figure an operator
+# reads off the card can be found in the bundle. Counts only; no virtual machine, host
+# or cluster name is stored.
+_VMWARE_FIGURE_LABELS = (
+    ("Result", "result"),
+    ("vCenters (clusters) in Forward", "clusters"),
+    ("ESXi hosts matched by host name", "hosts"),
+    ("ESXi rows with no matching host name", "unmatched_esx_rows"),
+    ("ESXi hosts not placed in a cluster", "unassigned_hosts"),
+    ("ESXi hosts held: rows disagree on the site", "hosts_conflicting"),
+    ("Virtual machines in Forward", "vms"),
+    ("Unnamed VM rows skipped", "unnamed_vm_rows"),
+    ("Virtual machines not created: no single vCenter", "vms_without_cluster"),
+    ("VM NICs without a MAC (no interface)", "vm_nics_without_mac"),
+    ("Clusters to create", "clusters_to_write"),
+    ("ESXi hosts to create or update", "hosts_to_write"),
+    ("Virtual machines to create or move", "vms_to_write"),
+    ("VM interfaces to create or update", "interfaces_to_write"),
+    ("Clusters held: made by a person or another sync", "clusters_held"),
+    ("ESXi hosts held: a device with the name exists", "hosts_held"),
+    ("Virtual machines held: made by a person or another sync", "vms_held"),
+    ("VM interfaces held: made by a person or another sync", "interfaces_held"),
+    (
+        "Addresses held (another object's, or unassigned and not the sync's)",
+        "addresses_held",
+    ),
+    ("VMware rows from devices Forward did not fully collect", "uncollected_rows"),
+    ("Removals allowed: result measured", "removals_measured"),
+    ("Removals refused: empty result or past the removal limit", "removals_refused"),
+    (
+        "Removals held: their vCenter is not in this run",
+        "removals_held_no_vcenter",
+    ),
+    (
+        "Moves held: their vCenter is not in this run",
+        "moves_held_no_vcenter",
+    ),
+    ("Clusters to remove", "clusters_to_remove"),
+    ("ESXi hosts to remove", "hosts_to_remove"),
+    ("Virtual machines to remove", "vms_to_remove"),
+    ("VM interfaces to remove", "interfaces_to_remove"),
+)
+
+
+def vmware_figures(summary):
+    """``{label: value}`` for the VMware card, in the card's order.
+
+    Empty when the run stored no VMware summary (the switch was off). A failed
+    run stores only its result, so only that row is shown.
+    """
+    if not isinstance(summary, dict) or not summary:
+        return {}
+    return {
+        label: summary[key] for label, key in _VMWARE_FIGURE_LABELS if key in summary
+    }
+
+
+_KUBERNETES_FIGURE_LABELS = (
+    ("Result", "result"),
+    ("Kubernetes clusters recognised", "clusters"),
+    ("Nodes recognised", "nodes_recognised"),
+    ("Nodes with links to two control planes (unmatched)", "nodes_unmatched"),
+    ("Nodes Forward did not fully collect", "nodes_uncollected"),
+    ("Nodes this sync placed that no recognised node names", "nodes_not_seen"),
+    ("Held: made by a person or another sync", "held"),
+    (
+        "Load-balancer addresses on a node's own address (not created)",
+        "load_balancer_on_node_address",
+    ),
+    ("Node file reads that failed or did not parse", "file_failures"),
+    ("Unmeasured this run", "unmeasured"),
+    ("Kubernetes rows to write", "rows"),
+    ("Prefixes and addresses to remove", "removals"),
+    ("Removals held", "removals_held"),
+    ("Published queries older than shipped", "published_queries_older"),
+)
+
+
+def kubernetes_figures(summary):
+    """``{label: value}`` for the Kubernetes card, in the card's order.
+
+    Empty when the run stored no Kubernetes summary (the switch was off).
+    """
+    if not isinstance(summary, dict) or not summary:
+        return {}
+    figures = {}
+    for label, key in _KUBERNETES_FIGURE_LABELS:
+        if key not in summary:
+            continue
+        value = summary[key]
+        if isinstance(value, (list, tuple)):
+            value = ", ".join(str(item).replace("_", " ") for item in value) or "none"
+        figures[label] = value
+    return figures

@@ -10,6 +10,8 @@
  * must be enabled alongside this one.
  */
 
+import "netbox_utilities";
+
 @query
 f(forward_netbox_shard_keys: List<String>) =
 foreach endpoint in network.endpoints
@@ -35,6 +37,7 @@ let versionOpt = max(
 )
 where isPresent(versionOpt) && versionOpt != ""
 select distinct {
+  kubernetes_pod: isKubernetesPod(device),
   device: device.name,
   inventory_item: "CIMC",
   role: "MANAGEMENT CONTROLLER",

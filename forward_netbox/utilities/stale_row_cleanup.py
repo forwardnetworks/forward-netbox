@@ -54,57 +54,13 @@ Every figure is a count; no device, interface or address name leaves here.
 
 from django.utils import timezone
 
+from .change_log_proof import change_log_ownership as _ownership
 from .full_removal_reconciliation import BASELINE_REMOVAL_MODELS
 from .full_removal_reconciliation import MAX_REMOVAL_PERCENT
 from .full_removal_reconciliation import MIN_REMOVAL_ROWS
+from .stale_row_models import STALE_ROW_CLEANUP_MODELS
+from . import tenant_scope
 
-# Delete order: what hangs off a row goes before the row, so a parent is only
-# ever deleted bare. BGP first (a peer PROTECTs the address it points at, and an
-# address family is held by the peer address families on it), then OSPF
-# (interfaces before their instance), then everything that hangs off an
-# interface, then the interface itself.
-STALE_ROW_CLEANUP_MODELS = (
-    "netbox_routing.bgppeeraddressfamily",
-    "netbox_routing.bgpaddressfamily",
-    "netbox_routing.bgppeer",
-    "netbox_routing.ospfinterface",
-    "netbox_routing.ospfinstance",
-    "dcim.cable",
-    "ipam.ipaddress",
-    "dcim.macaddress",
-    "dcim.inventoryitem",
-    "dcim.module",
-    "dcim.interface",
-)
-
-# Left out, and why (the plan file and the operations guide carry the same list):
-#   ipam.fhrpgroup - the state's identity is a participant (protocol, group,
-#     virtual address, VRF, device, interface), but the NetBox object that
-#     carries it is split three ways: the assignment (device-scoped), the group
-#     (shared by several devices) and the virtual IP (a separate address that
-#     two groups may share, attached to only one of them). The delete adapter
-#     finds the group by a name built from the address and VRF and, when the
-#     last participant leaves, deletes the group AND the virtual IP. A group
-#     without the shared IP cannot be mapped back to its row's address, and the
-#     adapter's side effects land on objects no single device owns.
-#   netbox_routing.ospfarea - a global catalogue row, not device-scoped (not in
-#     DEVICE_SHARD_MODELS); shared by every device that uses the area.
-#   netbox_peering_manager.peeringsession - its identity IS exact (it follows
-#     its BGP peer), but it is not in BASELINE_REMOVAL_MODELS: the sync's own
-#     durable-state path never removes a session by absence, only a Forward
-#     diff or its peer's cascade does, and rule 1 will not widen past what the
-#     sync itself may delete. A session on a stale peer holds that peer.
-#   extras.taggeditem - a tag assignment, not a row; owned by the scope-tag job
-#     (and not in BASELINE_REMOVAL_MODELS), whose claims decide what stays.
-
-# One line per left-out device-shard model, kept next to the long reasons above
-# so a test can insist every device-shard model is either covered or named here.
-STALE_ROW_CLEANUP_LEFT_OUT = {
-    "ipam.fhrpgroup": "group and virtual IP are shared across devices; row not mappable",
-    "netbox_routing.ospfarea": "global catalogue row, not device-scoped",
-    "netbox_peering_manager.peeringsession": "not removable by the sync's baseline path",
-    "extras.taggeditem": "owned by the scope-tag job; not in the baseline allowlist",
-}
 
 # A parent row is written by applying its child models, so a child model's
 # state that still names it keeps it. {parent: child models}.
@@ -145,6 +101,11 @@ HOLD_MANAGEMENT_INTERFACE = "management_interface_step"
 HOLD_CASCADE_REACHES_OTHER_ROWS = "delete_would_remove_or_blank_other_rows"
 HOLD_SHARED_PARENT_NOT_OURS = "bgp_scope_or_router_not_created_by_this_sync"
 HOLD_MODULE_HAS_COMPONENTS = "module_has_installed_components"
+# An object the Kubernetes step made (tag `forward-kubernetes`): removed only by that
+# step's own producer, never by this cleanup.
+HOLD_KUBERNETES_OWNED = "made_by_the_kubernetes_step"
+# `sync_kubernetes.KUBERNETES_TAG_SLUG`, named rather than imported.
+_KUBERNETES_TAG_SLUG = "forward-kubernetes"
 
 # What a delete may take with it beyond the candidate: NetBox's own cable and
 # tag bookkeeping. Anything else - an OSPF interface, an FHRP assignment, an
@@ -254,7 +215,7 @@ def _afi_forms(value):
     """
     from ..exceptions import ForwardQueryError
     from .sync import ForwardSyncRunner
-    from .sync_routing_impl import normalize_bgp_address_family
+    from ..ports.routing_writer import normalize_bgp_address_family
 
     raw = str(value or "").strip().lower()
     if not raw:
@@ -284,7 +245,7 @@ def _module_bay_forms(value):
 
 
 def _ospf_process_id(row):
-    from .sync_routing_impl import ospf_process_values
+    from ..ports.routing_writer import ospf_process_values
 
     return ospf_process_values(row)[0]
 
@@ -330,7 +291,7 @@ def state_row_keys(model_string, row):
         vrf = _vrf_key(row.get("vrf"))
         return {("ospfinst", device_name, vrf, _ospf_process_id(row))}
     if model_string == "netbox_routing.ospfinterface":
-        from .sync_routing_impl import routing_interface_lookup_candidates
+        from ..ports.routing_writer import routing_interface_lookup_candidates
 
         device_name = _device(row.get("device"))
         keys = set()
@@ -361,7 +322,7 @@ def state_row_keys(model_string, row):
 
 
 def state_row_devices(model_string, row):
-    from .query_fetch_execution import _row_device_names
+    from .row_devices import _row_device_names
 
     return {_device(name) for name in _row_device_names(model_string, row)} - {""}
 
@@ -457,7 +418,14 @@ def in_scope_device_ids(sync):
     } - {""}
     by_name = {}
     for chunk in _chunks(sorted(names)):
-        for pk, name in Device.objects.filter(name__in=chunk).values_list("pk", "name"):
+        # A VMware sync's ESXi host is never this sync's device by name, even when a
+        # held row carries its name.
+        for pk, name in (
+            tenant_scope.visible(tenant_scope.scope_for(sync), Device.objects.all())
+            .filter(name__in=chunk)
+            .exclude(tags__slug="forward-vmware")
+            .values_list("pk", "name")
+        ):
             by_name.setdefault(name, []).append(pk)
     device_ids = {pks[0] for pks in by_name.values() if len(pks) == 1}
     device_ids -= set(
@@ -1031,29 +999,6 @@ def _model_class(model_string):
 # --- ownership (rule 4) ------------------------------------------------------
 
 
-def _ownership(model_string, pks, request_ids):
-    """``(created_by_sync, changed_outside_sync)`` pk sets from the change log."""
-    from core.models import ObjectChange
-    from core.models import ObjectType
-
-    created, outside = set(), set()
-    if not pks:
-        return created, outside
-    request_ids = {str(value) for value in request_ids}
-    object_type = ObjectType.objects.get_for_model(_model_class(model_string))
-    for chunk in _chunks(pks):
-        for pk, action, request_id in ObjectChange.objects.filter(
-            changed_object_type=object_type,
-            changed_object_id__in=chunk,
-        ).values_list("changed_object_id", "action", "request_id"):
-            ours = str(request_id) in request_ids
-            if action == "create" and ours:
-                created.add(pk)
-            elif not ours:
-                outside.add(pk)
-    return created, outside
-
-
 def _locally_referenced(model_string, candidates):
     """The workload-state delete gate, asked about these rows."""
     from ..exceptions import ForwardQueryError
@@ -1100,6 +1045,22 @@ def sync_may_delete(model_string):
         and model_string in BASELINE_REMOVAL_MODELS
         and model_string in _COLLECTORS
     )
+
+
+def _kubernetes_owned_pks(model_string, rows):
+    """The rows' objects carrying the Kubernetes step's tag, which only that
+    step removes."""
+    model = _model_class(model_string)
+    if not any(field.name == "tags" for field in model._meta.get_fields()):
+        return set()
+    owned = set()
+    for chunk in _chunks([row.pk for row in rows]):
+        owned.update(
+            model.objects.filter(
+                pk__in=chunk, tags__slug=_KUBERNETES_TAG_SLUG
+            ).values_list("pk", flat=True)
+        )
+    return owned
 
 
 def _hold(plan, reason, count=1):
@@ -1369,6 +1330,14 @@ def _plan_model(
             _hold(plan, HOLD_CHANGED_OUTSIDE_SYNC)
         else:
             survivors.append(row)
+    kubernetes_owned = _kubernetes_owned_pks(model_string, survivors)
+    survivors_left = []
+    for row in survivors:
+        if row.pk in kubernetes_owned:
+            _hold(plan, HOLD_KUBERNETES_OWNED)
+        else:
+            survivors_left.append(row)
+    survivors = survivors_left
     referenced = _locally_referenced(model_string, survivors)
     for row in survivors:
         if row.pk in referenced:

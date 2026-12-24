@@ -1,0 +1,11 @@
+{% load i18n %}
+<div class="card">
+  <h5 class="card-header">{% trans "NQE Query" %}</h5>
+  <div class="card-body">
+    {% if object.query %}
+      <pre class="mb-0"><code>{{ object.query }}</code></pre>
+    {% else %}
+      <span class="text-muted">{% trans "This map uses a saved Forward query reference. The raw Query field is intentionally blank." %}</span>
+    {% endif %}
+  </div>
+</div>

@@ -19,6 +19,8 @@ from datetime import datetime
 from django.db import transaction
 from django.utils import timezone
 
+from ..ports.forward_workspace import open_workspace_api
+from ..ports.forward_workspace import refresh_snapshots
 from .actions import _journal
 from .actions import _lock
 from .actions import transition
@@ -31,8 +33,6 @@ from .criteria import result_shape
 from .gates import collection_postdates_apply
 from .gates import device_set_complete
 from .gates import verify
-from .workspace import ForwardWorkspaceApi
-from .workspace import refresh_snapshots
 
 
 @dataclass(frozen=True)
@@ -69,7 +69,7 @@ def _api(change, api):
     if api is not None:
         return api, None
     try:
-        return ForwardWorkspaceApi(change.source), None
+        return open_workspace_api(change.source), None
     except Exception as exc:  # noqa: BLE001
         return None, f"The Forward source could not be used: {exc}"
 

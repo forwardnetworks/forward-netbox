@@ -3,6 +3,7 @@ from django.utils import timezone
 
 from ..choices import ForwardDriftPolicyBaselineChoices
 from ..choices import ForwardValidationStatusChoices
+from ..defaults import DEFAULT_MAX_ROW_SHRINK_PERCENT
 from ..exceptions import ForwardSyncError
 from .diagnostics import safe_operation_failure
 from .diagnostics import SITE_RULES_CUSTOM_MAP_REASON
@@ -13,21 +14,11 @@ from .query_fetch import ForwardQueryFetcher
 from .snapshot_collection_health import scope_collection_counts
 from .snapshot_collection_health import scope_collection_finding
 from .snapshot_collection_health import scope_collection_reason
-from .sync_primitives import DEPENDENCY_PARENT_DEVICE_MODELS
+from .tenancy import require_source_tenant
+from .writer_shared_constants import DEPENDENCY_PARENT_DEVICE_MODELS
 
 
 FOUNDATIONAL_DEVICE_MODELS = ("dcim.platform", "dcim.devicetype")
-
-# How far a model's row count may fall below the last successful ingestion
-# before the run is refused. Deliberately loose: the guard exists to stop a
-# silent collapse, not to audit ordinary churn. On a multi-thousand-device
-# estate the routine causes of shrinkage - a decommissioned rack, a handful of
-# devices Forward failed to collect, one retired site - move the count by single
-# digit percentages, while the failure this stands in front of (a narrowed
-# `where` clause on an unpinned query head, or an emptied collection region) is
-# a step change of tens of percent. A tighter default would fire on ordinary
-# weeks, and a guard that fires on ordinary weeks gets turned off.
-DEFAULT_MAX_ROW_SHRINK_PERCENT = 30
 
 # A model must also lose at least this many rows outright. Without it, small
 # reference models trip constantly on arithmetic alone: a `dcim.manufacturer`
@@ -281,6 +272,8 @@ class ForwardValidationRunner:
 
     def run_query_validation(self):
         from ..models import ForwardValidationRun
+
+        require_source_tenant(self.sync.source)
 
         validation_run = self._create_run()
         try:

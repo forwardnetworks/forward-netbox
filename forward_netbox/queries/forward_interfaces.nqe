@@ -7,6 +7,8 @@
  * ifName where present, else ifTable ifDescr.
  */
 
+import "netbox_utilities";
+
 ethernet_by_speed_mbps = [
   { mbps: 10, type: "other" },
   { mbps: 100, type: "100base-tx" },
@@ -52,6 +54,7 @@ foreach interface in device.interfaces
       then interface.ethernet.switchedVlan.nativeVlan
     else null : Integer
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     device: device.name,
     name: interface.name,
     type: netbox_type,
@@ -157,6 +160,7 @@ endpoint_interfaces(forward_netbox_shard_keys: List<String>, sync_endpoints: Boo
   let ifNameRaw = if isPresent(ifNameOpt) && ifNameOpt != "" then ifNameOpt else ifDescr
   let ifName = if isPresent(ifNameRaw) && ifNameRaw != "" then ifNameRaw else "if" + ifIndexSuffix
   select {
+    kubernetes_pod: false,
     device: endpoint.name,
     name: ifName,
     type: "other",
@@ -189,6 +193,7 @@ subinterface_interfaces(forward_netbox_shard_keys: List<String>) =
   let has_ipv6 = isPresent(subinterface.ipv6) && length(subinterface.ipv6.addresses) > 0
   where has_ipv4 || has_ipv6
   select {
+    kubernetes_pod: isKubernetesPod(device) || isKubernetesPodLink(device, interface),
     device: device.name,
     name: subinterface.name,
     type: "virtual",

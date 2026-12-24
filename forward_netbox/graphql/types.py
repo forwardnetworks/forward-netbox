@@ -9,8 +9,8 @@ from netbox.graphql.types import BaseObjectType
 from netbox.graphql.types import ObjectType
 from netbox.graphql.types import PrimaryObjectType
 
-from forward_netbox import models
 from forward_netbox.graphql import filters
+from forward_netbox.ports import models
 
 __all__ = (
     "ForwardChangeApprovalRuleType",

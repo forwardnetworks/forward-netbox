@@ -1,0 +1,21 @@
+/**
+ * @intent Forward VMware clusters
+ * @description One row per VMware device that is not an ESXi switch row (the
+ * vCenter and related management entities) for the opt-in VMware sync. Forward
+ * holds no cluster object, so the plugin makes one cluster per vCenter.
+ */
+
+@query
+f(forward_netbox_shard_keys: List<String>) =
+foreach device in network.devices
+where device.platform.vendor == Vendor.VMWARE
+where device.platform.os != OS.ESXI
+where isEmpty(forward_netbox_shard_keys) || device.name in forward_netbox_shard_keys
+select {
+  name: device.name,
+  vendor: "VMWARE",
+  os: "OTHER",
+  // Whether Forward collected this device completely in this snapshot; any
+  // other row makes the VMware result unmeasured, so nothing is removed.
+  collected: device.snapshotInfo.result == DeviceSnapshotResult.completed
+};

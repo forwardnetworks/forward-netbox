@@ -123,6 +123,7 @@ PAGE_LABEL_PATHS = {
         "Out of scope (orphans)": "scope_reconciliation.report.netbox_out_of_scope",
         "Empty orphan sites": "scope_reconciliation.report.netbox_empty_orphan_site_count",
         "In scope, missing from NetBox": "scope_reconciliation.report.forward_missing_in_netbox",
+        "Kubernetes pods (not synced)": "scope_reconciliation.report.forward_kubernetes_pods_not_synced",
         "Uncovered: created by this sync": "scope_reconciliation.report.unmanaged.owned_untagged",
         "Not managed by this sync": "scope_reconciliation.report.unmanaged.unclaimed",
         "Platforms with manufacturer": "upgrade_reconciliation.platforms.with_manufacturer",
@@ -340,6 +341,8 @@ PAGE_CARD_PATHS = {
         "Forward Snapshot Metrics": "latest_ingestion.snapshot_metrics",
         "Snapshot Metrics (Raw)": "latest_ingestion.snapshot_metrics",
         "Fast Baseline Attestation": "latest_ingestion.fast_baseline_attestation",
+        "VMware": "latest_ingestion.vmware",
+        "Kubernetes": "latest_ingestion.kubernetes",
         "Model Results": [
             "latest_ingestion.model_failures",
             "latest_ingestion.diff_fallbacks",

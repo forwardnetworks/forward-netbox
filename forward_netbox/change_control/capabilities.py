@@ -38,7 +38,7 @@ def _cache_key(source):
 
 def probe_capabilities(source, *, api=None, use_cache=True):
     """Predict and Forward AI availability for a source's network."""
-    from .workspace import ForwardWorkspaceApi
+    from ..ports.forward_workspace import open_workspace_api
 
     key = _cache_key(source)
     if use_cache and source.pk:
@@ -47,7 +47,7 @@ def probe_capabilities(source, *, api=None, use_cache=True):
             return cached
     network_id = (source.parameters or {}).get("network_id") or ""
     try:
-        api = api or ForwardWorkspaceApi(source)
+        api = api or open_workspace_api(source)
         result = api.capabilities(network_id)
     except Exception as exc:  # noqa: BLE001
         reason = f"could not tell ({type(exc).__name__})"

@@ -18,10 +18,14 @@ it.
 
 **What this cannot see**: a transport failure (connection refused, TLS,
 timeout) never reaches `on_response`, because no response was ever received.
-`ForwardClient._call_sdk` (forward_api_impl.py) records
-`http_transport_failures`/`http_timeout_failures` at the point it catches
-and translates a `ForwardTransportError`, which is the only place that
-information exists.
+Since forward-sdk 26.11.2 `on_response` also fires for a streamed request, when
+the response head arrives (`_sync/transport.py`, `stream`), so a streamed body
+that fails to read afterwards is not seen by this hook. The plugin makes no
+streamed SDK call today, so no count changes. `ForwardClient._call_sdk`
+(forward_api_impl.py) records `http_transport_failures`/`http_timeout_failures`
+at the point it catches and translates a `ForwardTransportError`, which is
+the only place that information exists. A streamed body that fails to read
+is counted there only if the SDK raises `ForwardTransportError` for it.
 
 **What this does not cover, on purpose**: the NQE-semantic counters
 (`nqe_query_calls`, `nqe_pages`, `nqe_async_*_calls`, ...) are not HTTP-level

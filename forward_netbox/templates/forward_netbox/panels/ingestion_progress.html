@@ -1,0 +1,4 @@
+{% load forward_netbox_helpers %}
+<div id="ingestion_progress">
+  {% render_progress_card object.job statistics active_stage merge_job=merge_job merge_disabled=merge_disabled %}
+</div>

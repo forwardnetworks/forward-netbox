@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from rq.timeouts import JobTimeoutException
 
+from . import tenant_scope
 from ..choices import ForwardIngestionPhaseChoices
 from ..choices import ForwardSourceStatusChoices
 from ..choices import ForwardSyncStatusChoices
@@ -25,6 +26,7 @@ from .diagnostics import structured_failure_diagnosis
 from .diagnostics import with_raise_site
 from .export_redaction import OPERATOR_DETAIL_KEY
 from .runtime_guidance import log_worker_timeout_guidance
+from .tenancy import require_source_tenant
 
 logger = logging.getLogger("forward_netbox.models")
 
@@ -229,9 +231,16 @@ def run_forward_sync(
     max_changes_per_staging_item=None,
     force_unchanged=False,
 ):
+    with tenant_scope.active(sync):
+        return _run_forward_sync(sync, job, force_unchanged=force_unchanged)
+
+
+def _run_forward_sync(sync, job, *, force_unchanged):
     from .single_branch_executor import ForwardSingleBranchExecutor
 
     sync.logger = SyncLogging(job=job.pk if job else None)
+    # Before anything else: no tenant, no run and no write.
+    require_source_tenant(sync.source)
     try:
         sync.full_clean()
     except ValidationError as exc:

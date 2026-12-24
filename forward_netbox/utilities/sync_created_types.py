@@ -14,7 +14,7 @@
 # permissions, never in a payload.
 from collections import Counter
 
-from .netbox_type_matching import TypeIndex
+from ..ports.writer_services import TypeIndex
 
 KINDS = {
     "device": {"noun": "device type", "users": "devices"},
@@ -51,7 +51,7 @@ def _used_by_sync(kind, sync):
     from dcim.models import Device
     from dcim.models.modules import Module
 
-    from ..models import ForwardDeviceIdentity
+    from ..ports.models import ForwardDeviceIdentity
 
     bound = ForwardDeviceIdentity.objects.filter(sync=sync).values_list(
         "device_id", flat=True

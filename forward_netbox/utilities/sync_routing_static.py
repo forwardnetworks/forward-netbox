@@ -28,12 +28,13 @@ from ipaddress import ip_network
 
 from django.core.exceptions import ObjectDoesNotExist
 
+from ..ports.routing_writer import lookup_device_for_routing
+from ..ports.routing_writer import preview_leaf_outcome
+from ..ports.routing_writer import routing_vrf
+from ..ports.tenancy import tenant_scope
 from .sync_reporting import STATIC_ROUTE_DUPLICATE_REASON
 from .sync_reporting import STATIC_ROUTE_UNREADABLE_REASON
-from .sync_routing_impl import lookup_device_for_routing
-from .sync_routing_impl import preview_leaf_outcome
-from .sync_routing_impl import routing_vrf
-from .sync_routing_impl import VRF_ABSENT
+from .writer_shared_constants import VRF_ABSENT
 
 STATIC_ROUTE_MODEL = "netbox_routing.staticroute"
 ROUTING_STATIC_ROLLUP_REASONS = frozenset(
@@ -308,6 +309,7 @@ def delete_netbox_routing_staticroute(runner, row):
         return False
     route.devices.remove(device)
     if not route.devices.exists() and STATIC_ROUTE_MARKER in (route.comments or ""):
+        tenant_scope.get().guard_delete(runner.sync, route)
         route.delete()
     return True
 

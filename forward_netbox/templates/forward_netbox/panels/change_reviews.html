@@ -1,0 +1,43 @@
+{% load helpers %}
+{% load i18n %}
+<div class="card">
+  <h5 class="card-header">{% trans "Reviews" %}</h5>
+  <div class="card-body">
+    {# Two gates. The pre gate approves the PLAN; the post gate approves #}
+    {# the CLOSURE, which is where the branch actually merges. A PROCEED #}
+    {# verdict opens that gate rather than walking through it. #}
+    {% if reviews %}
+      <table class="table table-hover">
+        {% for review in reviews %}
+          <tr>
+            <td>{{ review.reviewer|placeholder }}</td>
+            <td><span class="badge text-bg-gray">{{ review.phase }}</span></td>
+            <td>
+              {% if review.approved %}
+                <span class="badge text-bg-green">{% trans "approved" %}</span>
+              {% else %}
+                <span class="badge text-bg-red">{% trans "rejected" %}</span>
+              {% endif %}
+            </td>
+            <td class="text-muted small">{{ review.comment }}</td>
+          </tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <p class="text-muted">{% trans "No reviews yet." %}</p>
+    {% endif %}
+
+    {% if perms.forward_netbox.approve_forwardchange %}
+      <form method="post" action="{% url 'plugins:forward_netbox:forwardchange_review' pk=object.pk %}">
+        {% csrf_token %}
+        <input type="hidden" name="anchor" value="{{ review_anchor }}">
+        <input type="text" name="comment" class="form-control mb-2"
+               placeholder="{% trans 'Comment (optional)' %}">
+        <button type="submit" name="decision" value="approve"
+                class="btn btn-green">{% trans "Approve" %}</button>
+        <button type="submit" name="decision" value="reject"
+                class="btn btn-red">{% trans "Reject" %}</button>
+      </form>
+    {% endif %}
+  </div>
+</div>

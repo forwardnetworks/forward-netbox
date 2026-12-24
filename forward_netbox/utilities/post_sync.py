@@ -11,11 +11,6 @@ def latest_completed_ingestion(sync):
     return sync.latest_baseline_ingestion()
 
 
-def latest_completed_snapshot_id(sync):
-    baseline = latest_completed_ingestion(sync)
-    return str(getattr(baseline, "snapshot_id", "") or "").strip()
-
-
 @contextmanager
 def current_post_sync_snapshot(sync, snapshot_id, *, ingestion_id=None):
     """Prove an overlay targets the latest merged ingestion generation."""

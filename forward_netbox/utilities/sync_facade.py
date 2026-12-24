@@ -8,14 +8,16 @@ from netbox.constants import ADVISORY_LOCK_KEYS
 
 from ..choices import forward_configured_models
 from ..choices import FORWARD_OPTIONAL_MODELS
+from ..choices import FORWARD_VMWARE_MODELS
 from ..choices import ForwardDiffFallbackModeChoices
 from ..choices import ForwardSyncStatusChoices
 from ..exceptions import ForwardSyncError
+from ..ports import job_dispatch
+from ..ports.forward_api import get_latest_collected_snapshot_id
+from ..ports.forward_api import get_latest_processed_snapshot_id
+from ..ports.forward_api import LATEST_COLLECTED_SNAPSHOT
+from ..ports.forward_api import LATEST_PROCESSED_SNAPSHOT
 from .branch_budget import DEFAULT_MAX_CHANGES_PER_STAGING_ITEM
-from .forward_api import get_latest_collected_snapshot_id
-from .forward_api import get_latest_processed_snapshot_id
-from .forward_api import LATEST_COLLECTED_SNAPSHOT
-from .forward_api import LATEST_PROCESSED_SNAPSHOT
 from .job_queue import enqueue_forward_job
 from .site_tag import normalize_site_rules
 from .site_tag import query_site_rules
@@ -151,8 +153,18 @@ def get_query_parameters(sync):
     return query_parameters
 
 
+def _source_syncs_vmware(sync):
+    source = getattr(sync, "source", None)
+    return bool(((getattr(source, "parameters", None) or {}).get("sync_vmware")))
+
+
 def is_model_enabled(sync, model_string):
     if model_string not in forward_configured_models():
+        return False
+    if model_string in FORWARD_VMWARE_MODELS and not _source_syncs_vmware(sync):
+        # The VMware models run only while the source's `sync_vmware` switch is on: off,
+        # they are not enabled anywhere, so no gate expects their rows and no step reads
+        # or removes them.
         return False
     parameters = sync.parameters or {}
     return parameters.get(model_string, model_string not in FORWARD_OPTIONAL_MODELS)
@@ -179,6 +191,71 @@ def sync_run_job_names(sync):
     "validation") plus per-sync button jobs, and a status-only filter would
     treat those as an active sync run forever."""
     return (f"{sync.name} - adhoc", f"{sync.name} - scheduled")
+
+
+def _sync_write_blocker(sync):
+    """``(active, job)``: whether a sync run or a merge of ``sync`` is queued or
+    running, and the job that shows it.
+
+    Active when the sync's own status is queued, syncing or merging, when a run job
+    of the sync is pending or running, or when the merge job of any of its
+    ingestions is. ``job`` is that run or merge job; for a status with no such job
+    (a stuck sync) it is the sync's newest job, or None when it has none.
+    """
+    from core.models import Job
+
+    active_statuses = (JobStatusChoices.STATUS_PENDING, JobStatusChoices.STATUS_RUNNING)
+    run = (
+        sync.jobs.filter(name__in=sync_run_job_names(sync), status__in=active_statuses)
+        .order_by("pk")
+        .first()
+    )
+    if run is not None:
+        return True, run
+    merge_jobs = sync.forwardingestion_set.exclude(merge_job=None).values(
+        "merge_job_id"
+    )
+    merge = (
+        Job.objects.filter(pk__in=merge_jobs, status__in=active_statuses)
+        .order_by("pk")
+        .first()
+    )
+    if merge is not None:
+        return True, merge
+    status = (
+        type(sync).objects.filter(pk=sync.pk).values_list("status", flat=True).first()
+    )
+    if status in (
+        ForwardSyncStatusChoices.QUEUED,
+        ForwardSyncStatusChoices.SYNCING,
+        ForwardSyncStatusChoices.MERGING,
+    ):
+        return True, sync.jobs.order_by("-pk").first()
+    return False, None
+
+
+def sync_write_active(sync):
+    """True while a sync run or a merge of ``sync`` is queued or running.
+
+    A cleanup that deletes what the sync writes asks this when it is queued, when
+    it starts and before each row. See `_sync_write_blocker`.
+    """
+    return _sync_write_blocker(sync)[0]
+
+
+def sync_wrote_since(sync, since):
+    """True when a sync run of ``sync`` was queued, or a merge of one of its
+    ingestions finished, at or after ``since``.
+
+    `sync_write_active` answers "is it writing now"; a run can start and finish
+    between two of its checks. A cleanup that read Forward and the stored report
+    at ``since`` asks this too, and stops once the sync has written after that.
+    """
+    if since is None:
+        return False
+    if sync.jobs.filter(name__in=sync_run_job_names(sync), created__gte=since).exists():
+        return True
+    return sync.forwardingestion_set.filter(merge_finalized_at__gte=since).exists()
 
 
 def _resolve_enqueue_user(sync, user=None):
@@ -225,11 +302,10 @@ def _enqueue_standing_job(
             None,
         )
         if running is not None:
-            from ..jobs import terminate_job_once
             from .job_liveness import job_has_live_execution
 
             if not job_has_live_execution(running):
-                terminate_job_once(
+                job_dispatch.get().terminate_job_once(
                     running,
                     status=JobStatusChoices.STATUS_ERRORED,
                     error=(
@@ -349,12 +425,10 @@ def enqueue_validation_job(
         # and sync instance; recurrence is handled by JobRunner after each run
         # completes. Pass schedule_at through untouched so defaulting it to
         # now() cannot churn an otherwise idempotent re-post.
-        from ..jobs import ValidationJob
-
         with advisory_lock(ADVISORY_LOCK_KEYS["job-schedules"]):
             persist_standing_schedule_interval(sync, "validation", interval)
             return _enqueue_standing_job(
-                ValidationJob,
+                job_dispatch.get().validation_job_class(),
                 sync=sync,
                 user=user,
                 schedule_at=schedule_at,
@@ -371,15 +445,17 @@ def enqueue_validation_job(
         )
         if active is not None:
             raise JobAlreadyActive(active)
-        from ..jobs import ValidationJob
-
-        return ValidationJob.enqueue(
-            instance=sync,
-            user=user,
-            name=f"{sync.name} - validation",
-            adhoc=adhoc,
-            schedule_at=None,
-            interval=None,
+        return (
+            job_dispatch.get()
+            .validation_job_class()
+            .enqueue(
+                instance=sync,
+                user=user,
+                name=f"{sync.name} - validation",
+                adhoc=adhoc,
+                schedule_at=None,
+                interval=None,
+            )
         )
 
 
@@ -456,12 +532,9 @@ def reconcile_standing_schedules(sync, user=None, schedule_at_by_kind=None):
     recurrence lives in handle()'s finally, so a hard-killed worker silently
     drops the chain; this is a no-op while the chain is healthy and recreates
     it when it vanished."""
-    from ..jobs import DependencyPreviewJob
-    from ..jobs import ValidationJob
-
     job_classes = {
-        "validation": ValidationJob,
-        "dependency_preview": DependencyPreviewJob,
+        "validation": job_dispatch.get().validation_job_class(),
+        "dependency_preview": job_dispatch.get().dependency_preview_job_class(),
     }
     schedule_at_by_kind = dict(schedule_at_by_kind or {})
     with advisory_lock(ADVISORY_LOCK_KEYS["job-schedules"]):
@@ -520,13 +593,11 @@ def enqueue_preview_schedule(sync, user=None, schedule_at=None, interval=None):
     enqueue_button_job, which keeps the sync-qualified one-shot name). schedule_at
     passes through untouched so re-posts stay idempotent; interval-only means
     run now, then recur."""
-    from ..jobs import DependencyPreviewJob
-
     user = _resolve_enqueue_user(sync, user)
     with advisory_lock(ADVISORY_LOCK_KEYS["job-schedules"]):
         persist_standing_schedule_interval(sync, "dependency_preview", interval)
         return _enqueue_standing_job(
-            DependencyPreviewJob,
+            job_dispatch.get().dependency_preview_job_class(),
             sync=sync,
             user=user,
             schedule_at=schedule_at,
@@ -545,7 +616,17 @@ class JobAlreadyActive(Exception):
 class JobBlockedBySyncRun(JobAlreadyActive):
     """The requested job is refused while a sync run is active (prune). The
     requested work is NOT queued — distinct from JobAlreadyActive so the API
-    does not imply the work is already happening."""
+    does not imply the work is already happening.
+
+    ``job`` is the run or merge job that blocks, or None when only the sync's own
+    status (queued, syncing or merging) shows it is writing."""
+
+    def __init__(self, job):
+        if job is not None:
+            super().__init__(job)
+            return
+        self.job = None
+        Exception.__init__(self, "This sync is queued, syncing or merging.")
 
 
 # The operator-facing background jobs ("button jobs") share one enqueue path so
@@ -634,6 +715,20 @@ BUTTON_JOB_SPECS = {
         "release foreign delete blockers",
         "dcim.delete_device",
     ),
+    # What a site move left behind. The preview asks Forward for its complete VLAN
+    # result and stores the exact list; the removal deletes only VLANs a named, reviewed
+    # preview listed, each tested again, under the person who confirmed and within their
+    # object permissions.
+    "site_move_preview": (
+        "forward_netbox.jobs.SiteMovePreviewJob",
+        "site move VLAN preview",
+        "forward_netbox.run_forwardsync",
+    ),
+    "site_move_remove_vlans": (
+        "forward_netbox.jobs.SiteMoveRemoveVlansJob",
+        "site move VLAN removal",
+        "ipam.delete_vlan",
+    ),
     "tag_delete_eligible_ipam": (
         "forward_netbox.jobs.TagDeleteEligibleIpamJob",
         "tag delete-eligible IPAM",
@@ -716,8 +811,14 @@ def button_job_extra_permissions(kind):
     """
     if kind == "restore_platforms":
         return ("virtualization.change_virtualmachine", "extras.change_configcontext")
+    # The site-move pair takes both permissions either way: the preview lists what
+    # the person could delete, the removal is an action of the sync.
+    if kind == "site_move_preview":
+        return ("ipam.delete_vlan",)
+    if kind == "site_move_remove_vlans":
+        return ("forward_netbox.run_forwardsync",)
     if kind == "remove_stale_device_rows":
-        from .stale_row_cleanup import STALE_ROW_CLEANUP_MODELS
+        from .stale_row_models import STALE_ROW_CLEANUP_MODELS
 
         return tuple(
             sorted(
@@ -803,6 +904,7 @@ def enqueue_button_job(
             "prune_out_of_scope_catalogue",
             "remove_stale_device_rows",
             "restore_platforms",
+            "site_move_remove_vlans",
         ):
             running_sync = (
                 sync.jobs.filter(
@@ -814,6 +916,14 @@ def enqueue_button_job(
             )
             if running_sync is not None:
                 raise JobBlockedBySyncRun(running_sync)
+        # The site-move removal also waits for a merge, from the page and the REST API
+        # alike; the job asks again when it starts.
+        if kind == "site_move_remove_vlans":
+            busy, blocker = _sync_write_blocker(sync)
+            if busy:
+                # Refused even with no job behind the status (S19): the blocker
+                # is then None and the API answers with no job id.
+                raise JobBlockedBySyncRun(blocker)
         runner_class = import_string(runner_path)
         return runner_class.enqueue(
             instance=sync,

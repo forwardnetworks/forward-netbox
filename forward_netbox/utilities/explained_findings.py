@@ -343,7 +343,7 @@ def type_group_text(kind, group):
 
 
 def _type_rows(sync):
-    from .sync_created_types import sync_created_types
+    from ..ports.created_types import sync_created_types
 
     rows = []
     for kind in TYPE_KINDS:
@@ -382,13 +382,13 @@ def _type_rows(sync):
 def _issue_rows(sync):
     """The latest ingestion's skipped rows, grouped by why, each with its fix."""
     from ..models import ForwardIngestionIssue
-    from ..views import _ingestion_issue_summary
+    from .operator_payloads import ingestion_issue_summary
     from .skip_reason_catalogue import explain_skip_reason
 
     ingestion = getattr(sync, "last_ingestion", None)
     if ingestion is None:
         return []
-    summary = _ingestion_issue_summary(
+    summary = ingestion_issue_summary(
         ForwardIngestionIssue.objects.filter(ingestion=ingestion)
     )
     rows = []

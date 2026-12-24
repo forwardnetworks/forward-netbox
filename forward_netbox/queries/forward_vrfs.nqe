@@ -3,9 +3,12 @@
  * @description Raw NQE for NetBox VRF rows derived from Forward network instances.
  */
 
+import "netbox_utilities";
+
 @query
 f(forward_netbox_shard_keys: List<String>, device_tag_include_tags: List<String>, device_tag_include_match: String, device_tag_exclude_tags: List<String>) =
 foreach device in network.devices
+where !isKubernetesPod(device)
 where device.snapshotInfo.result == DeviceSnapshotResult.completed
 where device.platform.vendor != Vendor.FORWARD_CUSTOM
 where isEmpty(device_tag_include_tags)
@@ -26,6 +29,7 @@ where isEmpty(forward_netbox_shard_keys) || ni.name in forward_netbox_shard_keys
 // queries associate addressing to a VRF).
 where !isEmpty(
   foreach interface in device.interfaces
+  where !isKubernetesPodLink(device, interface)
   foreach subinterface in interface.subinterfaces
   where isPresent(subinterface.networkInstanceName)
     && subinterface.networkInstanceName == ni.name

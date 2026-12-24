@@ -1,0 +1,67 @@
+{% load helpers %}
+{% load i18n %}
+<div class="card">
+  <h5 class="card-header">{% trans "Change" %}</h5>
+  <div class="card-body">
+    <table class="table table-hover attr-table">
+      <tr>
+        <th scope="row">{% trans "Reference" %}</th>
+        <td>{{ object.ref|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Source" %}</th>
+        <td>{{ object.source|linkify }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "State" %}</th>
+        <td>{% badge object.get_state_display bg_color=object.get_state_color %}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Verdict" %}</th>
+        <td>
+          {% if object.verdict %}
+            {% badge object.get_verdict_display bg_color=object.get_verdict_color %}
+          {% else %}
+            <span class="text-muted">{% trans "Not yet verified" %}</span>
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Requester" %}</th>
+        <td>{{ object.requester|placeholder }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Priority" %}</th>
+        <td>{{ object.priority }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{% trans "Summary" %}</th>
+        <td>{{ object.summary|placeholder }}</td>
+      </tr>
+    </table>
+    {% if perms.forward_netbox.change_forwardchange %}
+      {% if transitions %}
+        <p class="text-muted small mb-1">{% trans "Move this change on:" %}</p>
+        {% for move in transitions %}
+          <form method="post" class="d-inline" action="{% url 'plugins:forward_netbox:forwardchange_transition' pk=object.pk %}">
+            {% csrf_token %}
+            <input type="hidden" name="target" value="{{ move.target }}">
+            <button type="submit" class="btn btn-sm {% if move.allowed %}btn-outline-primary{% else %}btn-outline-secondary{% endif %}"
+                    {% if not move.allowed %}title="{{ move.blockers|join:' ' }}"{% endif %}>{{ move.target }}</button>
+          </form>
+        {% endfor %}
+        {% for move in transitions %}
+          {% if not move.allowed and move.blockers %}
+            <div class="text-muted small mt-1"><strong>{{ move.target }}:</strong> {{ move.blockers|join:" " }}</div>
+          {% endif %}
+        {% endfor %}
+      {% endif %}
+      {% if object.state == 'verified-proceed' %}
+        <form method="post" class="mt-2" action="{% url 'plugins:forward_netbox:forwardchange_close' pk=object.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm btn-success">{% trans "Close: merge the branch" %}</button>
+        </form>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>

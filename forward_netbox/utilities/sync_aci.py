@@ -13,6 +13,9 @@ from .sync_reporting import ACI_STATIC_PORT_NODE_MISSING_REASON
 from .sync_reporting import ACI_STATIC_PORT_PATH_UNSUPPORTED_REASON
 from .sync_reporting import ACI_SUBJECT_FILTER_FILTER_MISSING_REASON
 from .sync_reporting import ACI_SUBJECT_FILTER_SUBJECT_MISSING_REASON
+from .sync_reporting import vlan_id_in_range
+from .sync_reporting import vlan_id_out_of_range_message
+from .sync_reporting import VLAN_ID_OUT_OF_RANGE_REASON
 
 
 ACI_APP_LABEL = "netbox_cisco_aci"
@@ -365,7 +368,7 @@ def _preview_verdict(runner, obj):
     it into the child's verdict would count one object twice. That is the OSPF
     rule, not the peering one; see `preview_leaf_outcome` for the distinction.
     """
-    from .sync_routing_impl import preview_leaf_outcome
+    from ..ports.routing_writer import preview_leaf_outcome
 
     return preview_leaf_outcome(runner, obj)
 
@@ -1339,6 +1342,23 @@ def _ensure_aci_static_port_binding(runner, row):
     # the encap; APIC reports `unknown` for both cases, which the query drops.
     if primary_encap_vlan == encap_vlan or not getattr(epg, "is_useg", False):
         primary_encap_vlan = None
+    # A binding NetBox cannot store (VLAN ids are 1-4094) is skipped, not failed.
+    # Checked after the drop above, so only a primary encap that would be written
+    # can skip the binding.
+    for field_name, value in (
+        ("encap_vlan", encap_vlan),
+        ("primary_encap_vlan", primary_encap_vlan),
+    ):
+        if value is not None and vlan_id_in_range(value) is None:
+            return _skip(
+                runner,
+                model_string="netbox_cisco_aci.acistaticportbinding",
+                reason=VLAN_ID_OUT_OF_RANGE_REASON,
+                message=vlan_id_out_of_range_message(
+                    value, f"static port binding `{field_name}` ({sample})"
+                ),
+                sample=sample,
+            )
     values = _aci_model_values(
         runner,
         ACIStaticPortBinding,

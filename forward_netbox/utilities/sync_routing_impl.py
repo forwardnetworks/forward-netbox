@@ -4,11 +4,15 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.core.exceptions import ValidationError
 from django.db.models.deletion import ProtectedError
 
-from ..exceptions import ForwardDependencySkipError
-from ..exceptions import ForwardQueryError
-from ..exceptions import ForwardSearchError
-from .sync_primitives import forget_lookup_object
-from .sync_primitives import remember_lookup_object
+from ..ports.exceptions import ForwardDependencySkipError
+from ..ports.exceptions import ForwardQueryError
+from ..ports.exceptions import ForwardSearchError
+from ..ports.row_store import forget_lookup_object
+from ..ports.row_store import remember_lookup_object
+from ..ports.tenancy import tenant_scope
+from ..ports.writer_shared_constants import COLLAPSED_COMMENTS_KEY
+from ..ports.writer_shared_constants import ROUTING_INTERFACE_PREFIX_ALIASES
+from ..ports.writer_shared_constants import VRF_ABSENT
 
 
 def delete_netbox_peering_manager_peeringsession(runner, row):
@@ -29,6 +33,7 @@ def delete_netbox_routing_bgppeer(runner, row):
         return False
     scope = getattr(peer, "scope", None)
     router = getattr(scope, "router", None) if scope is not None else None
+    tenant_scope.get().guard_delete(runner.sync, peer)
     forget_lookup_object(runner, peer)
     peer.delete()
     delete_bgp_scope_tree_if_unreferenced(runner=runner, scope=scope, router=router)
@@ -39,6 +44,7 @@ def delete_netbox_routing_bgpaddressfamily(runner, row):
     address_family = runner._resolve_bgp_address_family_for_delete(row)
     if address_family is None:
         return False
+    tenant_scope.get().guard_delete(runner.sync, address_family)
     forget_lookup_object(runner, address_family)
     address_family.delete()
     return True
@@ -71,6 +77,8 @@ def delete_netbox_routing_bgppeeraddressfamily(runner, row):
 def delete_bgp_scope_tree_if_unreferenced(*, runner, scope, router):
     for obj in (scope, router):
         if obj is None or getattr(obj, "pk", None) is None:
+            continue
+        if tenant_scope.get().delete_refusal(runner.sync, obj):
             continue
         try:
             forget_lookup_object(runner, obj)
@@ -253,12 +261,6 @@ def apply_netbox_peering_manager_peeringsession(runner, row, *, preview=False):
     )
     if preview:
         return preview_routing_outcome(runner, session)
-
-
-#: Returned by `routing_vrf` under preview when the row NAMES a VRF that NetBox
-#: does not have. Distinct from `None`, which means the row names no VRF at all
-#: and the object genuinely belongs in the global table.
-VRF_ABSENT = object()
 
 
 def bgp_vrf(runner, row, *, preview=False):
@@ -637,8 +639,8 @@ def resolve_bgp_peer_policy_links(runner, row):
     else the shared definition. A name that is not imported under any
     spelling leaves the field alone and is counted once per run.
     """
-    from .sync_reporting import BGP_PEER_POLICY_UNRESOLVED_REASON
-    from .sync_routing_policy import resolve_policy_link
+    from ..ports.writer_constants import BGP_PEER_POLICY_UNRESOLVED_REASON
+    from ..ports.writer_services import resolve_policy_link
 
     links = {}
     device = row.get("device")
@@ -793,13 +795,6 @@ def ospf_instance_comments(row, process_label):
     return "\n".join(lines)
 
 
-# Where a collapsed group's merged text is carried. Set only by
-# `row_collapsing` and only when one interface really did report more than one
-# neighbour; a single-neighbour row never has it, so its comments stay exactly
-# what they were.
-COLLAPSED_COMMENTS_KEY = "_forward_collapsed_comments"
-
-
 def ospf_interface_comments(row):
     merged = row.get(COLLAPSED_COMMENTS_KEY)
     if merged is not None:
@@ -942,25 +937,6 @@ def ensure_ospf_interface(runner, row, *, preview=False):
         coalesce_sets=[("interface",)],
     )
     return ospf_interface
-
-
-ROUTING_INTERFACE_PREFIX_ALIASES = (
-    ("gigabitethernet", "GigabitEthernet"),
-    ("gi", "GigabitEthernet"),
-    ("tengigabitethernet", "TenGigabitEthernet"),
-    ("te", "TenGigabitEthernet"),
-    ("fastethernet", "FastEthernet"),
-    ("fa", "FastEthernet"),
-    ("hundredgige", "HundredGigE"),
-    ("hu", "HundredGigE"),
-    ("ethernet", "Ethernet"),
-    ("eth", "Ethernet"),
-    ("port-channel", "Port-channel"),
-    ("portchannel", "Port-channel"),
-    ("po", "Port-channel"),
-    ("loopback", "Loopback"),
-    ("lo", "Loopback"),
-)
 
 
 def routing_interface_lookup_candidates(interface_name):

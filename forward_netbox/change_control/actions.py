@@ -11,13 +11,11 @@ from dataclasses import field
 from django.db import DatabaseError
 from django.db import transaction
 from django.utils import timezone
-from extras.choices import JournalEntryKindChoices
-from extras.models import JournalEntry
 from netbox_branching.choices import BranchStatusChoices
-from netbox_branching.utilities import deactivate_branch
 
 from .choices import ForwardChangeStateChoices as State
 from .choices import ForwardReviewPhaseChoices as Phase
+from .journal import write_journal as _journal
 from .state_machine import check_transition
 from .state_machine import closure_check
 from .state_machine import legal_transition
@@ -52,18 +50,6 @@ def _lock(change):
     from ..models import ForwardChange
 
     return ForwardChange.objects.select_for_update().filter(pk=change.pk).first()
-
-
-def _journal(change, user, text):
-    # JournalEntry is branch-aware: written with a branch active it would land in
-    # that branch's schema and merge along with it. The journal belongs on main.
-    with deactivate_branch():
-        JournalEntry.objects.create(
-            assigned_object=change,
-            created_by=user,
-            kind=JournalEntryKindChoices.KIND_INFO,
-            comments=text,
-        )
 
 
 BRANCH_UNREADABLE = "Could not read the changes on the change's branch; try again."
@@ -180,7 +166,7 @@ def _apply(change, target, user, note=""):
 
 def _discard_prediction_for(change_pk):
     from ..models import ForwardChange
-    from .predict import discard_prediction
+    from ..ports.forward_workspace import discard_prediction
 
     change = ForwardChange.objects.filter(pk=change_pk).first()
     if change is not None:

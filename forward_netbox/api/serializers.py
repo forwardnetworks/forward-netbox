@@ -5,27 +5,43 @@ from netbox.api.fields import ContentTypeField
 from netbox.api.serializers import OrganizationalModelSerializer
 from netbox_branching.api.serializers import BranchSerializer
 from rest_framework import serializers
+from tenancy.api.serializers import TenantSerializer
 
-from forward_netbox.choices import ForwardDriftPolicyBaselineChoices
-from forward_netbox.choices import ForwardIngestionPhaseChoices
-from forward_netbox.choices import ForwardSourceDeploymentChoices
-from forward_netbox.choices import ForwardSourceStatusChoices
-from forward_netbox.choices import ForwardSyncStatusChoices
-from forward_netbox.choices import ForwardValidationStatusChoices
-from forward_netbox.models import FORWARD_SUPPORTED_SYNC_MODELS
-from forward_netbox.models import ForwardDeviceAnalysis
-from forward_netbox.models import ForwardDriftPolicy
-from forward_netbox.models import ForwardIngestion
-from forward_netbox.models import ForwardIngestionIssue
-from forward_netbox.models import ForwardNQEMap
-from forward_netbox.models import ForwardSource
-from forward_netbox.models import ForwardSync
-from forward_netbox.models import ForwardValidationRun
+from forward_netbox.ports.choices import ForwardDriftPolicyBaselineChoices
+from forward_netbox.ports.choices import ForwardIngestionPhaseChoices
+from forward_netbox.ports.choices import ForwardSourceDeploymentChoices
+from forward_netbox.ports.choices import ForwardSourceStatusChoices
+from forward_netbox.ports.choices import ForwardSyncStatusChoices
+from forward_netbox.ports.choices import ForwardValidationStatusChoices
+from forward_netbox.ports.models import FORWARD_SUPPORTED_SYNC_MODELS
+from forward_netbox.ports.models import ForwardDeviceAnalysis
+from forward_netbox.ports.models import ForwardDriftPolicy
+from forward_netbox.ports.models import ForwardIngestion
+from forward_netbox.ports.models import ForwardIngestionIssue
+from forward_netbox.ports.models import ForwardNQEMap
+from forward_netbox.ports.models import ForwardSource
+from forward_netbox.ports.models import ForwardSync
+from forward_netbox.ports.models import ForwardValidationRun
 from forward_netbox.utilities.json_safe import json_safe_value
+from forward_netbox.utilities.sync_vmware import shown_vmware_parameters
 
 
 class EmptySerializer(serializers.Serializer):
     pass
+
+
+class SiteMoveRemovalRequestSerializer(serializers.Serializer):
+    """The body of the site-move VLAN removal action."""
+
+    preview_job = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        help_text=(
+            "The completed site-move preview job you reviewed. Without one, or with "
+            "a preview older than the sync's latest merge, the removal job is "
+            "refused and deletes nothing."
+        ),
+    )
 
 
 class JobScheduleRequestSerializer(serializers.Serializer):
@@ -91,6 +107,7 @@ class ForwardNQEMapSerializer(OrganizationalModelSerializer):
         model = ForwardNQEMap
         fields = (
             "id",
+            "url",
             "name",
             "display",
             "netbox_model",
@@ -119,6 +136,7 @@ class ForwardNQEMapSerializer(OrganizationalModelSerializer):
         )
         brief_fields = (
             "id",
+            "url",
             "name",
             "display",
             "netbox_model",
@@ -131,35 +149,47 @@ class ForwardNQEMapSerializer(OrganizationalModelSerializer):
 class ForwardSourceSerializer(OrganizationalModelSerializer):
     status = ChoiceField(choices=ForwardSourceStatusChoices, read_only=True)
     type = ChoiceField(choices=ForwardSourceDeploymentChoices)
+    # NetBox declares `url` as the object's own API link on every serializer,
+    # so the model's `url` (the Forward base URL) needs its own name.
+    forward_url = serializers.CharField(source="url", max_length=200)
+    tenant = TenantSerializer(nested=True)
 
     class Meta:
         model = ForwardSource
         fields = (
             "id",
+            "url",
+            "display_url",
             "display",
             "name",
+            "tenant",
             "type",
-            "url",
+            "forward_url",
             "status",
             "parameters",
             "description",
             "comments",
             "last_synced",
+            "tenant_backfill",
             "created",
             "last_updated",
         )
+        read_only_fields = ("tenant_backfill",)
         brief_fields = (
             "id",
+            "url",
             "display",
             "name",
             "type",
-            "url",
             "status",
         )
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        data["parameters"] = instance.get_masked_parameters()
+        data["parameters"] = {
+            **instance.get_masked_parameters(),
+            **shown_vmware_parameters(instance.parameters),
+        }
         return data
 
 
@@ -176,6 +206,7 @@ class ForwardSyncSerializer(OrganizationalModelSerializer):
         model = ForwardSync
         fields = (
             "id",
+            "url",
             "display",
             "name",
             "source",
@@ -195,8 +226,11 @@ class ForwardSyncSerializer(OrganizationalModelSerializer):
             "created",
             "last_updated",
         )
+        # The sync runs as this user; only the server sets it.
+        read_only_fields = ("user",)
         brief_fields = (
             "id",
+            "url",
             "display",
             "name",
             "source",
@@ -248,6 +282,7 @@ class ForwardDeviceAnalysisSerializer(OrganizationalModelSerializer):
         model = ForwardDeviceAnalysis
         fields = (
             "id",
+            "url",
             "display",
             "sync",
             "device",
@@ -262,6 +297,7 @@ class ForwardDeviceAnalysisSerializer(OrganizationalModelSerializer):
         )
         brief_fields = (
             "id",
+            "url",
             "display",
             "device",
             "reachable",
@@ -277,6 +313,7 @@ class ForwardDriftPolicySerializer(OrganizationalModelSerializer):
         model = ForwardDriftPolicy
         fields = (
             "id",
+            "url",
             "display",
             "name",
             "enabled",
@@ -291,7 +328,7 @@ class ForwardDriftPolicySerializer(OrganizationalModelSerializer):
             "created",
             "last_updated",
         )
-        brief_fields = ("id", "display", "name", "enabled", "baseline_mode")
+        brief_fields = ("id", "url", "display", "name", "enabled", "baseline_mode")
 
 
 class ForwardValidationRunSerializer(OrganizationalModelSerializer):
@@ -304,6 +341,7 @@ class ForwardValidationRunSerializer(OrganizationalModelSerializer):
         model = ForwardValidationRun
         fields = (
             "id",
+            "url",
             "display",
             "sync",
             "policy",
@@ -327,7 +365,15 @@ class ForwardValidationRunSerializer(OrganizationalModelSerializer):
             "started",
             "completed",
         )
-        brief_fields = ("id", "display", "sync", "status", "allowed", "snapshot_id")
+        brief_fields = (
+            "id",
+            "url",
+            "display",
+            "sync",
+            "status",
+            "allowed",
+            "snapshot_id",
+        )
 
 
 class ForwardValidationRunOverrideSerializer(serializers.Serializer):
@@ -347,6 +393,7 @@ class ForwardIngestionSerializer(OrganizationalModelSerializer):
         model = ForwardIngestion
         fields = (
             "id",
+            "url",
             "display",
             "name",
             "branch",
@@ -368,7 +415,7 @@ class ForwardIngestionSerializer(OrganizationalModelSerializer):
             "catchup_checked_at",
             "created",
         )
-        brief_fields = ("id", "display", "name", "branch", "sync", "snapshot_id")
+        brief_fields = ("id", "url", "display", "name", "branch", "sync", "snapshot_id")
 
     def get_analysis_summary(self, obj):
         return obj.get_analysis_summary()
@@ -405,6 +452,7 @@ class ForwardIngestionIssueSerializer(OrganizationalModelSerializer):
         model = ForwardIngestionIssue
         fields = (
             "id",
+            "url",
             "ingestion",
             "timestamp",
             "phase",

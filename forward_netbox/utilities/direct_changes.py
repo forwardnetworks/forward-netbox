@@ -1,5 +1,3 @@
-from collections import Counter
-
 from core.models import ObjectChange
 from core.models import ObjectType
 from django.apps import apps
@@ -27,17 +25,6 @@ def object_changes_for_request(sync, request_id):
         request_id=request_id,
         changed_object_type__in=object_types,
     )
-
-
-def action_counts_for_request(sync, request_id):
-    queryset = object_changes_for_request(sync, request_id)
-    return Counter(queryset.values_list("action", flat=True))
-
-
-def any_object_changes_for_request(request_id):
-    if not request_id:
-        return False
-    return ObjectChange.objects.filter(request_id=request_id).exists()
 
 
 def object_changes_for_ingestion(ingestion):

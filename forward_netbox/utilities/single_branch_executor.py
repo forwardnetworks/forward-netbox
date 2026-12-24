@@ -8,14 +8,14 @@ from rq.timeouts import JobTimeoutException
 
 from ..choices import ForwardSyncStatusChoices
 from .branch_budget import build_branch_plan
-from .branch_lifecycle import create_noop_ingestion
-from .branch_lifecycle import initialize_plan_statistics
-from .branch_lifecycle import persist_density_observations
-from .branch_lifecycle import run_item_in_branch
 from .branching import build_branch_request
 from .branching import missing_branch_table_report
 from .change_explainability import branch_model_change_counts
 from .executor_base import ForwardExecutorBase
+from .plan_item_apply import create_noop_ingestion
+from .plan_item_apply import initialize_plan_statistics
+from .plan_item_apply import persist_density_observations
+from .plan_item_apply import run_item_in_branch
 from .primary_ip import apply_primary_ip_from_mgmt_tags
 from .primary_ip import primary_ip_step_enabled
 from .query_fetch import ForwardQueryFetcher
@@ -418,7 +418,10 @@ class ForwardSingleBranchExecutor(ForwardExecutorBase):
                 obj=self.sync,
             )
             apply_primary_ip_from_mgmt_tags(
-                self, branch, snapshot_id=context_dict["snapshot_id"]
+                self,
+                branch,
+                snapshot_id=context_dict["snapshot_id"],
+                request_id=ingestion.change_request_id,
             )
 
         if self.sync.auto_merge and self._hold_for_run_size(ingestion, branch):

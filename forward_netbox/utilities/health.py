@@ -3,11 +3,12 @@ from collections import Counter
 
 from rq.timeouts import JobTimeoutException
 
+from ..ports.forward_api import get_latest_processed_snapshot_id
+from ..ports.forward_api import get_networks
+from ..ports.forward_api import LATEST_PROCESSED_SNAPSHOT
+from ..ports.forward_api import run_nqe_query
+from ..ports.plugin_integrations import integration_capability_summary
 from .branching import missing_branch_table_report
-from .forward_api import get_latest_processed_snapshot_id
-from .forward_api import get_networks
-from .forward_api import LATEST_PROCESSED_SNAPSHOT
-from .forward_api import run_nqe_query
 from .health_apply_fetch import apply_engine_summary as _apply_engine_summary_impl
 from .health_apply_fetch import fetch_contract_summary as _fetch_contract_summary_impl
 from .health_apply_fetch import model_summary as _model_summary_impl
@@ -40,7 +41,6 @@ from .health_summary_blocks import runtime_summary as _runtime_summary_impl
 from .health_summary_blocks import source_summary as _source_summary_impl
 from .health_summary_blocks import throughput_summary as _throughput_summary_impl
 from .health_summary_blocks import validation_summary as _validation_summary_impl
-from .plugin_integrations import integration_capability_summary
 from .query_binding import local_query_binding_drift
 from .query_binding_resolution import _QUERY_DRIFT_STATUS_LABELS
 from .query_binding_resolution import builtin_query_default_for_map
@@ -323,7 +323,9 @@ def _fast_path_runtime_check():
     """
     from django.conf import settings
 
-    from .apply_engine_decision import _copy_sql_runtime_supported
+    from ..ports.copy_sql_runtime import (
+        copy_sql_runtime_supported as _copy_sql_runtime_supported,
+    )
     from .fast_baseline import _runtime_decision as _fast_baseline_runtime_decision
     from .fast_baseline import fast_baseline_runtime_tuple
     from .merge_set_based import _runtime_tuple_decision
@@ -543,7 +545,6 @@ def config_backup_delivery_state(sync):
     return state
 
 
-CONFIG_BACKUP_DEVICE_CONFIG_PATH = "configs/{{device.name}}.cfg"
 _URL_SCHEMES = {"http", "https", "ssh", "git", "file"}
 _ENV_PROXY_NAMES = (
     "https_proxy",

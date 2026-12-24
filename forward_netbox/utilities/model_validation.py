@@ -6,16 +6,16 @@ from ..choices import forward_configured_models
 from ..choices import FORWARD_SUPPORTED_MODELS
 from ..choices import ForwardDiffFallbackModeChoices
 from ..choices import ForwardSourceDeploymentChoices
-from ..utilities.forward_api import DEFAULT_FORWARD_SAAS_API_REQUESTS_PER_MINUTE
-from ..utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
-from ..utilities.forward_api import MAX_FORWARD_API_REQUESTS_PER_MINUTE
-from ..utilities.forward_api import MAX_NQE_ASYNC_MAX_POLLS
-from ..utilities.forward_api import MAX_NQE_ASYNC_POLL_INTERVAL_SECONDS
-from ..utilities.forward_api import MAX_NQE_FETCH_ALL_MAX_PAGES
-from ..utilities.forward_api import MAX_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
-from ..utilities.forward_api import MAX_NQE_PAGE_SIZE
-from ..utilities.forward_api import MAX_QUERY_FETCH_CONCURRENCY
-from .apply_engine_decision import COPY_SQL_ALLOWED_MODELS
+from ..ports.forward_api import DEFAULT_FORWARD_SAAS_API_REQUESTS_PER_MINUTE
+from ..ports.forward_api import LATEST_PROCESSED_SNAPSHOT
+from ..ports.forward_api import MAX_FORWARD_API_REQUESTS_PER_MINUTE
+from ..ports.forward_api import MAX_NQE_ASYNC_MAX_POLLS
+from ..ports.forward_api import MAX_NQE_ASYNC_POLL_INTERVAL_SECONDS
+from ..ports.forward_api import MAX_NQE_FETCH_ALL_MAX_PAGES
+from ..ports.forward_api import MAX_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
+from ..ports.forward_api import MAX_NQE_PAGE_SIZE
+from ..ports.forward_api import MAX_QUERY_FETCH_CONCURRENCY
+from .apply_engine_tables import COPY_SQL_ALLOWED_MODELS
 from .branch_budget import MODEL_CHANGE_DENSITY_PARAMETER
 from .branch_budget import MODEL_CHANGE_DENSITY_PROFILE_PARAMETER
 from .site_tag import normalize_site_rules
@@ -23,11 +23,13 @@ from .site_tag import SiteRuleError
 from .sync_contracts import normalize_coalesce_fields
 from .sync_contracts import validate_query_shape_for_model
 from .sync_facade import DEFAULT_ENABLE_BULK_ORM_FOR_NEW_SYNCS
-from .sync_primitives import DEPENDENCY_PARENT_DEVICE_MODELS
 from .tag_contracts import validate_scope_tag_names
+from .tenancy import check_source_tenant
+from .writer_shared_constants import DEPENDENCY_PARENT_DEVICE_MODELS
 
 
 def clean_forward_source(source):
+    check_source_tenant(source)
     source.url = source.url.rstrip("/")
     parameters = dict(source.parameters or {})
     invalid = sorted(
@@ -66,6 +68,8 @@ def clean_forward_source(source):
             "sync_device_tags",
             "sync_endpoints",
             "sync_generic_endpoints",
+            "sync_vmware",
+            "sync_kubernetes",
             "scope_endpoints_by_include_tags",
             "site_rules",
             "config_backup_data_source",
@@ -110,6 +114,10 @@ def clean_forward_source(source):
             ) from exc
     if not isinstance(parameters.get("sync_generic_endpoints", False), bool):
         raise ValidationError(_("`sync_generic_endpoints` must be a boolean."))
+    if not isinstance(parameters.get("sync_vmware", False), bool):
+        raise ValidationError(_("`sync_vmware` must be a boolean."))
+    if not isinstance(parameters.get("sync_kubernetes", False), bool):
+        raise ValidationError(_("`sync_kubernetes` must be a boolean."))
     parameters.setdefault("scope_endpoints_by_include_tags", True)
     if not isinstance(parameters.get("scope_endpoints_by_include_tags"), bool):
         raise ValidationError(_("`scope_endpoints_by_include_tags` must be a boolean."))

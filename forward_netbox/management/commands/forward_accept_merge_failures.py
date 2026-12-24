@@ -20,9 +20,9 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 
-from forward_netbox.choices import ForwardIngestionPhaseChoices
-from forward_netbox.models import ForwardIngestion
-from forward_netbox.models import ForwardIngestionIssue
+from forward_netbox.ports.choices import ForwardIngestionPhaseChoices
+from forward_netbox.ports.models import ForwardIngestion
+from forward_netbox.ports.models import ForwardIngestionIssue
 
 
 class Command(BaseCommand):
@@ -117,7 +117,7 @@ class Command(BaseCommand):
             except get_user_model().DoesNotExist:
                 raise CommandError(f"No user named {username!r}.")
 
-        from forward_netbox.utilities.ingestion_merge import sync_merge_ingestion
+        from forward_netbox.ports.merge_driving import sync_merge_ingestion
 
         sync_merge_ingestion(
             ingestion,

@@ -6,6 +6,8 @@
  * device exists in Forward.
  */
 
+import "netbox_utilities";
+
 truncate(value: String, max_len: Integer) =
   if length(value) <= max_len then value else substring(value, 0, max_len);
 
@@ -30,6 +32,7 @@ let sysDescrOpt = max(
 let hasDescr = isPresent(sysDescrOpt) && sysDescrOpt != ""
 let sysDescr = if hasDescr then replaceRegexMatches(sysDescrOpt, re`\s+`, " ") else "Cisco CIMC"
 select distinct {
+  kubernetes_pod: isKubernetesPod(device),
   device: device.name,
   manufacturer: "Cisco",
   manufacturer_slug: "cisco",

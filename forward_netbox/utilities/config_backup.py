@@ -42,7 +42,7 @@ from urllib.parse import urlsplit
 from rq.timeouts import JobTimeoutException
 
 from ..exceptions import ForwardSyncError
-from .forward_api import run_nqe_query
+from ..ports.forward_api import run_nqe_query
 from .config_backup_path import config_backup_path_prefix
 from .config_backup_path import path_segments
 

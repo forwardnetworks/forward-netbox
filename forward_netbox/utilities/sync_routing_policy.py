@@ -32,7 +32,9 @@ import re
 from ipaddress import ip_network
 
 from ..exceptions import ForwardQueryError
-from .sync_primitives import forget_lookup_object
+from ..ports.routing_writer import preview_leaf_outcome
+from ..ports.row_store import forget_lookup_object
+from ..ports.tenancy import tenant_scope
 from .sync_reporting import BGP_PEER_POLICY_UNRESOLVED_REASON
 from .sync_reporting import EXPANDED_COMMUNITY_LIST_REASON
 from .sync_reporting import NON_NUMERIC_COMMUNITY_REASON
@@ -41,11 +43,9 @@ from .sync_reporting import ROUTE_MAP_LINK_FALLBACK_REASON
 from .sync_reporting import ROUTE_MAP_LINK_UNRESOLVED_REASON
 from .sync_reporting import SEQUENCE_OUT_OF_RANGE_REASON
 from .sync_reporting import UNREPRESENTABLE_PREFIX_BOUNDS_REASON
-from .sync_routing_impl import preview_leaf_outcome
-
-PREFIX_LIST_MODEL = "netbox_routing.prefixlistentry"
-COMMUNITY_LIST_MODEL = "netbox_routing.communitylistentry"
-ROUTE_MAP_MODEL = "netbox_routing.routemapentry"
+from .writer_constants import COMMUNITY_LIST_MODEL
+from .writer_constants import PREFIX_LIST_MODEL
+from .writer_constants import ROUTE_MAP_MODEL
 
 ROUTING_POLICY_MODELS = (PREFIX_LIST_MODEL, COMMUNITY_LIST_MODEL, ROUTE_MAP_MODEL)
 
@@ -225,7 +225,7 @@ def _link_index(runner):
     A sync builds one runner per plan item, and the list rows are applied by
     earlier items than the route-map rows, so the index has to outlive the
     runner: the executor owns it and hands it to each runner it builds
-    (`branch_lifecycle`). A runner without one - a test, a preview - gets a
+    (`plan_item_apply`). A runner without one - a test, a preview - gets a
     private index, which is the "list rows not fetched" case by construction.
     """
     index = getattr(runner, "_routing_policy_link_index", None)
@@ -279,8 +279,8 @@ def prime_policy_link_objects(runner, kind, names):
     """Fetch every candidate list object for `names` in one pass per chunk."""
     from django.db.models.functions import Lower
 
-    from .sync_primitives import _chunks
-    from .sync_primitives import DEPENDENCY_LOOKUP_PAIR_CHUNK_SIZE
+    from ..ports.row_store import chunks as _chunks
+    from .writer_shared_constants import DEPENDENCY_LOOKUP_PAIR_CHUNK_SIZE
 
     index = _link_index(runner)[kind]
     wanted = set()
@@ -573,6 +573,8 @@ def _delete_parent_if_empty(runner, parent, related_name):
     if parent is None or getattr(parent, "pk", None) is None:
         return
     if getattr(parent, related_name).exists():
+        return
+    if tenant_scope.get().delete_refusal(runner.sync, parent):
         return
     from django.db.models.deletion import ProtectedError
 

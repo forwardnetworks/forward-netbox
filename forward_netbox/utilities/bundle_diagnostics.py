@@ -31,6 +31,8 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rq.timeouts import JobTimeoutException
 
+from .tenant_scope import user_visible
+
 WINDOW_DAYS = 3
 TREND_JOBS = 60
 UNCOVERED_TAG = "forward-uncovered"
@@ -54,6 +56,7 @@ SECTIONS = (
     "site_relabel_pairs",
     "cleanup_checklist",
     "routing_name_collisions",
+    "site_move_leftovers",
 )
 
 
@@ -94,12 +97,12 @@ def _uncovered(sync):
 
     from ..models import ForwardDeviceIdentity
 
-    qs = Device.objects.filter(tags__slug=UNCOVERED_TAG).distinct()
+    qs = user_visible(Device.objects.all()).filter(tags__slug=UNCOVERED_TAG).distinct()
     ids = list(qs.values_list("pk", flat=True))
-    bound = ForwardDeviceIdentity.objects.filter(device_id__in=ids)
+    bound = user_visible(ForwardDeviceIdentity.objects.all()).filter(device_id__in=ids)
     this_sync = set(bound.filter(sync=sync).values_list("device_id", flat=True))
     any_sync = set(bound.values_list("device_id", flat=True))
-    out = _device_breakdown(Device.objects.filter(pk__in=ids))
+    out = _device_breakdown(user_visible(Device.objects.all()).filter(pk__in=ids))
     out["identity"] = {
         "bound_to_this_sync": len(this_sync),
         "bound_to_other_sync_only": len(any_sync - this_sync),
@@ -128,7 +131,8 @@ def _uncovered_tag_timeline(sync):
     ct = ContentType.objects.get_for_model(Device)
     gained, lost = {}, {}
     rows = (
-        ObjectChange.objects.filter(changed_object_type=ct, time__gte=since)
+        user_visible(ObjectChange.objects.all())
+        .filter(changed_object_type=ct, time__gte=since)
         .values_list("time", "prechange_data", "postchange_data")
         .iterator(chunk_size=2000)
     )
@@ -220,7 +224,8 @@ def _include_tag_timeline(sync):
         totals[f"{key}_by_{actor}"] += 1
 
     for time, request_id, pre, post in (
-        ObjectChange.objects.filter(changed_object_type=ct, time__gte=since)
+        user_visible(ObjectChange.objects.all())
+        .filter(changed_object_type=ct, time__gte=since)
         .values_list("time", "request_id", "prechange_data", "postchange_data")
         .iterator(chunk_size=2000)
     ):
@@ -318,17 +323,17 @@ def _cleanup_checklist(sync):
     The same ordered items an operator reads on the page, with their titles, kind
     (whether anything is deleted) and steps, so a report that says "276 uncovered"
     carries the instruction that goes with it. No device names."""
-    from ..views import _platform_restore_payload
-    from ..views import _unmanaged_delete_payload
-    from ..views import ForwardSyncScopeReconciliationView
+    from .operator_payloads import platform_restore_payload
+    from .operator_payloads import scope_cleanup_items
+    from .operator_payloads import unmanaged_delete_payload
     from .scope_reconciliation import latest_scope_report
 
     _job, payload, generated_at, _error = latest_scope_report(sync)
-    items = ForwardSyncScopeReconciliationView._cleanup_items(
+    items = scope_cleanup_items(
         sync,
         payload,
-        platform_restorable=_platform_restore_payload(sync)["restorable"],
-        unmanaged_held=_unmanaged_delete_payload(sync).get("held_still_in_netbox"),
+        platform_restorable=platform_restore_payload(sync)["restorable"],
+        unmanaged_held=unmanaged_delete_payload(sync).get("held_still_in_netbox"),
     )
     return {
         "scope_report_generated_at": (
@@ -350,7 +355,8 @@ def _device_renames(sync):
     ct = ContentType.objects.get_for_model(Device)
     total, case_only, by_hour = 0, 0, {}
     for time, pre, post in (
-        ObjectChange.objects.filter(changed_object_type=ct, time__gte=since)
+        user_visible(ObjectChange.objects.all())
+        .filter(changed_object_type=ct, time__gte=since)
         .values_list("time", "prechange_data", "postchange_data")
         .iterator(chunk_size=2000)
     ):
@@ -376,7 +382,9 @@ def _recent_devices(sync):
     from dcim.models import Device
 
     since = timezone.now() - timedelta(days=WINDOW_DAYS)
-    out = _device_breakdown(Device.objects.filter(created__gte=since))
+    out = _device_breakdown(
+        user_visible(Device.objects.all()).filter(created__gte=since)
+    )
     out["window_days"] = WINDOW_DAYS
     return out
 
@@ -390,7 +398,7 @@ def _console_servers(sync):
         match |= Q(device_type__manufacturer__name__icontains=word) | Q(
             platform__name__icontains=word
         )
-    qs = Device.objects.filter(match).distinct()
+    qs = user_visible(Device.objects.all()).filter(match).distinct()
     out = _device_breakdown(qs)
     annotated = qs.annotate(iface_n=Count("interfaces", distinct=True))
     out["with_interfaces"] = annotated.filter(iface_n__gt=0).count()
@@ -496,22 +504,28 @@ def _issue_references(sync):
         elif (model or "").startswith(("dcim.", "ipam.ipaddress")):
             device_pks |= pks
     identities = {}
-    for device_id, sync_id in ForwardDeviceIdentity.objects.filter(
-        device_id__in=device_pks
-    ).values_list("device_id", "sync_id"):
+    for device_id, sync_id in (
+        user_visible(ForwardDeviceIdentity.objects.all())
+        .filter(device_id__in=device_pks)
+        .values_list("device_id", "sync_id")
+    ):
         identities.setdefault(device_id, set()).add(sync_id)
     devices = []
-    for row in Device.objects.filter(pk__in=device_pks).values(
-        "pk",
-        "status",
-        "created",
-        "site_id",
-        "role__name",
-        "platform__name",
-        "device_type__manufacturer__name",
-        "primary_ip4_id",
-        "primary_ip6_id",
-        "oob_ip_id",
+    for row in (
+        user_visible(Device.objects.all())
+        .filter(pk__in=device_pks)
+        .values(
+            "pk",
+            "status",
+            "created",
+            "site_id",
+            "role__name",
+            "platform__name",
+            "device_type__manufacturer__name",
+            "primary_ip4_id",
+            "primary_ip6_id",
+            "oob_ip_id",
+        )
     ):
         bound = identities.get(row["pk"], set())
         devices.append(
@@ -523,11 +537,12 @@ def _issue_references(sync):
             }
         )
     vrfs = []
-    for vrf in VRF.objects.filter(pk__in=vrf_pks):
+    for vrf in user_visible(VRF.objects.all()).filter(pk__in=vrf_pks):
         references = {}
         for relation in vrf._meta.related_objects:
             try:
-                n = getattr(vrf, relation.get_accessor_name()).count()
+                related = getattr(vrf, relation.get_accessor_name())
+                n = user_visible(related.all()).count()
             except JobTimeoutException:
                 raise
             except Exception:  # noqa: BLE001 - an unreadable relation is skipped
@@ -541,7 +556,7 @@ def _issue_references(sync):
 def _inventory_items(sync):
     from dcim.models import InventoryItem
 
-    qs = InventoryItem.objects.all()
+    qs = user_visible(InventoryItem.objects.all())
     return {
         "total": qs.count(),
         "by_manufacturer": _counts(qs, "manufacturer__name"),
@@ -577,7 +592,8 @@ def _duplicate_device_names(sync):
 
     groups = defaultdict(list)
     qs = (
-        Device.objects.all()
+        user_visible(Device.objects.all())
+        .all()
         .select_related("site", "role", "platform", "device_type__manufacturer")
         .prefetch_related("tags")
     )
@@ -671,19 +687,34 @@ def _routing_name_collisions(sync):
     if not apps.is_installed("netbox_routing"):
         return {"installed": False}
     OSPFInstance = apps.get_model("netbox_routing", "OSPFInstance")
+    instances = user_visible(OSPFInstance.objects.all())
     duplicates = (
-        OSPFInstance.objects.values("device_id", "name")
-        .annotate(n=Count("pk"))
-        .filter(n__gt=1)
+        instances.values("device_id", "name").annotate(n=Count("pk")).filter(n__gt=1)
     )
     groups = list(duplicates)
     return {
         "installed": True,
-        "instances": OSPFInstance.objects.count(),
+        "instances": instances.count(),
         "duplicate_name_groups": len(groups),
         "instances_in_duplicate_groups": sum(group["n"] for group in groups),
         "devices_affected": len({group["device_id"] for group in groups}),
     }
+
+
+def _site_move_leftovers(sync):
+    """What a site move left on sites Forward no longer uses: kinds and counts.
+
+    The same figures, under the same labels, as the report the operator sees
+    (`site_move_leftovers.build_report`). Counts only: no site names.
+    """
+    from netbox_branching.utilities import deactivate_branch
+
+    from .scope_reconciliation import site_move_scope_report
+    from .site_move_leftovers import bundle_section
+
+    # Main, as the page reads it, whatever branch the exporting person selected.
+    with deactivate_branch():
+        return bundle_section(sync, report=site_move_scope_report(sync))
 
 
 _BUILDERS = {
@@ -702,6 +733,7 @@ _BUILDERS = {
     "site_relabel_pairs": _site_relabel_pairs,
     "cleanup_checklist": _cleanup_checklist,
     "routing_name_collisions": _routing_name_collisions,
+    "site_move_leftovers": _site_move_leftovers,
 }
 
 

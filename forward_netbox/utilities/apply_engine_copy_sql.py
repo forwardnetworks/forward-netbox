@@ -15,6 +15,7 @@ from netbox_branching.contextvars import active_branch
 from psycopg.types.json import Jsonb
 from rq.timeouts import JobTimeoutException
 
+from ..ports.tenancy import tenant_scope
 from .apply_engine_bulk import _canonical_mac
 
 
@@ -830,7 +831,9 @@ def _apply_copy_sql_mac(
     from netbox.context import current_request
     from netbox.plugins import get_plugin_config
 
-    from .sync_reporting import _increment_ingestion_delete_totals
+    from ..ports.writer_services import (
+        increment_ingestion_delete_totals as _increment_ingestion_delete_totals,
+    )
 
     branch = active_branch.get()
     using = branch.connection_name
@@ -908,6 +911,11 @@ def _apply_copy_sql_mac(
                     content_type_id=content_type.pk,
                     interface_content_type_id=interface_content_type.pk,
                     skip_last_updated=skip_last_updated,
+                )
+                tenant_scope.get().drop_foreign_mac_deletes(
+                    cursor,
+                    "fnb_delta",
+                    getattr(tenant_scope.get().scope_of(runner), "tenant_id", None),
                 )
                 _apply_target_dml(
                     cursor,

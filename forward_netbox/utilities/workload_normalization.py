@@ -1,9 +1,9 @@
 from collections import defaultdict
 from dataclasses import replace
 
+from ..ports.routing_writer import routing_interface_lookup_candidates
 from .branch_budget import BranchWorkload
 from .sync_contracts import canonical_cable_endpoint_identity
-from .sync_routing_impl import routing_interface_lookup_candidates
 
 CVE_WITHOUT_IN_SCOPE_VULNERABILITY_DELETE_CONTRACT = (
     "cve_without_in_scope_vulnerability_v1"

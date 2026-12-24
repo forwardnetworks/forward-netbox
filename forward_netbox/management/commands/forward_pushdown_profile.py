@@ -4,15 +4,16 @@ import time
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 
-from forward_netbox.exceptions import ForwardClientError
-from forward_netbox.exceptions import ForwardConnectivityError
-from forward_netbox.models import ForwardSync
+from forward_netbox.ports.exceptions import ForwardClientError
+from forward_netbox.ports.exceptions import ForwardConnectivityError
+from forward_netbox.ports.forward_api import run_nqe_query
+from forward_netbox.ports.models import ForwardSync
 from forward_netbox.utilities.branch_budget import row_shard_key
 from forward_netbox.utilities.branch_budget import shard_fetch_contract
-from forward_netbox.utilities.forward_api import run_nqe_query
 from forward_netbox.utilities.query_fetch import ForwardQueryFetcher
 from forward_netbox.utilities.query_registry import get_query_specs
 from forward_netbox.utilities.query_registry import resolve_query_specs_for_client
+from forward_netbox.utilities.tenancy import find_by_name
 
 
 class Command(BaseCommand):
@@ -22,6 +23,11 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--tenant",
+            default="",
+            help="Tenant name, when two tenants use the same source or sync name.",
+        )
         parser.add_argument("--sync-name", required=True)
         parser.add_argument("--model", default="")
         parser.add_argument(
@@ -51,7 +57,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        sync = ForwardSync.objects.filter(name=options["sync_name"]).first()
+        sync = find_by_name(ForwardSync, options["sync_name"], options.get("tenant"))
         if sync is None:
             raise CommandError(f"Forward sync `{options['sync_name']}` was not found.")
         if options["sample_shard_keys"] < 1:

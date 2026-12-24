@@ -1,0 +1,44 @@
+/**
+ * @intent Forward Kubernetes nodes
+ * @description Rows for the opt-in Kubernetes sync. Forward
+ * 26.12 has no Kubernetes model in NQE; its Kubernetes collector names each
+ * generated device `<cp>_<part>`. Two kinds of row: one per pod device
+ * (`kind: "pod"`), and one per pod-link interface of any other device of the
+ * same shape (vendor UNKNOWN, device type OTHER), with the linked device's
+ * name (`kind: "link"`). The plugin recognises a node from its links to
+ * returned pod rows. Run once, unsharded. Not a map.
+ */
+
+import "netbox_utilities";
+
+foreach device in network.devices
+where device.platform.vendor == Vendor.UNKNOWN
+where device.platform.deviceType == DeviceType.OTHER
+let collected = device.snapshotInfo.result == DeviceSnapshotResult.completed
+let pod_rows = (
+  foreach marker in [true]
+  where isKubernetesPod(device)
+  select { kind: "pod", interface: "", linkedDevice: "", linkedInterface: "" }
+)
+let link_rows = (
+  foreach interface in device.interfaces
+  foreach link in interface.links
+  where isKubernetesPodLinkNamed(device.name, interface.name, link.deviceName, link.ifaceName)
+  select {
+    kind: "link",
+    interface: interface.name,
+    linkedDevice: link.deviceName,
+    linkedInterface: link.ifaceName
+  }
+)
+foreach row in pod_rows + link_rows
+select {
+  kind: row.kind,
+  name: device.name,
+  interface: row.interface,
+  linkedDevice: row.linkedDevice,
+  linkedInterface: row.linkedInterface,
+  // Whether Forward collected this device completely in this snapshot; a
+  // node that was not holds the Kubernetes removals of its cluster.
+  collected: collected
+}

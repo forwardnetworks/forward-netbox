@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import uuid
+from tenancy.models import Tenant
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
@@ -20,10 +21,10 @@ from netbox_branching.choices import BranchStatusChoices
 from netbox_branching.models import Branch
 from netbox_branching.utilities import activate_branch
 
-from forward_netbox.models import ForwardIngestion
-from forward_netbox.models import ForwardSource
-from forward_netbox.models import ForwardSync
-from forward_netbox.utilities.merge import merge_branch
+from forward_netbox.ports.branch_merge import merge_branch
+from forward_netbox.ports.models import ForwardIngestion
+from forward_netbox.ports.models import ForwardSource
+from forward_netbox.ports.models import ForwardSync
 from forward_netbox.utilities.merge_observability import begin_merge_attempt
 from forward_netbox.utilities.merge_profiling import MergeProfileRecorder
 from forward_netbox.utilities.merge_profiling import profile_scope
@@ -224,6 +225,9 @@ class Command(BaseCommand):
         )
         source = ForwardSource.objects.create(
             name=f"Merge Profile Source {short}",
+            tenant=Tenant.objects.get_or_create(
+                slug="forward-fixture", defaults={"name": "Forward fixture"}
+            )[0],
             type="saas",
             url="https://profile.invalid",
             parameters={"network_id": f"anonymous-{short}"},

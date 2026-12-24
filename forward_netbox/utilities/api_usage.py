@@ -3,8 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 from ..choices import ForwardSourceDeploymentChoices
-from .forward_api import DEFAULT_FORWARD_SAAS_API_REQUESTS_PER_MINUTE
-from .forward_api import FORWARD_SAAS_API_HARD_BLOCK_REQUESTS_PER_MINUTE
+from ..ports.forward_api import DEFAULT_FORWARD_SAAS_API_REQUESTS_PER_MINUTE
+from ..ports.forward_api import FORWARD_SAAS_API_HARD_BLOCK_REQUESTS_PER_MINUTE
 
 FORWARD_SAAS_API_WARNING_REQUESTS_PER_MINUTE = 1900
 FORWARD_OBSERVED_RATE_MIN_HTTP_ATTEMPTS = 20

@@ -4,18 +4,34 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 from django.db.models import F
+from tenancy.models import Tenant
 
-from forward_netbox.choices import forward_configured_models
-from forward_netbox.choices import FORWARD_OPTIONAL_MODELS
-from forward_netbox.choices import ForwardSourceDeploymentChoices
-from forward_netbox.choices import ForwardSourceStatusChoices
-from forward_netbox.choices import ForwardSyncStatusChoices
-from forward_netbox.models import ForwardSource
-from forward_netbox.models import ForwardSync
+from forward_netbox.ports.choices import forward_configured_models
+from forward_netbox.ports.choices import FORWARD_OPTIONAL_MODELS
+from forward_netbox.ports.choices import ForwardSourceDeploymentChoices
+from forward_netbox.ports.choices import ForwardSourceStatusChoices
+from forward_netbox.ports.choices import ForwardSyncStatusChoices
+from forward_netbox.ports.models import ForwardSource
+from forward_netbox.ports.models import ForwardSync
 from forward_netbox.utilities.branch_budget import build_branch_plan
 from forward_netbox.utilities.branch_budget import DEFAULT_MAX_CHANGES_PER_STAGING_ITEM
 from forward_netbox.utilities.ingestion_issues import blocking_issues_queryset
 from forward_netbox.utilities.query_fetch import ForwardQueryFetcher
+from forward_netbox.utilities.tenancy import find_by_name
+
+
+def _command_tenant(name):
+    """The tenant for a new source: the one named, else the only one there is."""
+    if name:
+        tenant = Tenant.objects.filter(name=name).first()
+        if tenant is None:
+            raise CommandError("No tenant has the name given with --tenant.")
+        return tenant
+    owning = list(Tenant.objects.filter(forward_sources__isnull=False).distinct()[:2])
+    candidates = owning or list(Tenant.objects.all()[:2])
+    if len(candidates) != 1:
+        raise CommandError("Say which tenant the source belongs to with --tenant.")
+    return candidates[0]
 
 
 class Command(BaseCommand):
@@ -25,6 +41,10 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--tenant",
+            help="Tenant name for the source (needed when more than one exists).",
+        )
         parser.add_argument(
             "--source-name",
             default=os.getenv("FORWARD_SMOKE_SOURCE_NAME", ""),
@@ -192,7 +212,7 @@ class Command(BaseCommand):
     def _resolve_source(self, options):
         source_name = str(options.get("source_name") or "").strip()
         if source_name:
-            source = ForwardSource.objects.filter(name=source_name).first()
+            source = find_by_name(ForwardSource, source_name, options.get("tenant"))
             if source is not None:
                 if not self._source_is_configured(source):
                     raise CommandError(
@@ -219,6 +239,7 @@ class Command(BaseCommand):
                 username=credentials["username"],
                 password=credentials["password"],
                 network_id=credentials["network_id"],
+                tenant_name=options.get("tenant"),
             )
         if source_name:
             raise CommandError("The selected Forward source is unavailable.")
@@ -264,25 +285,33 @@ class Command(BaseCommand):
                 "The configured Forward source failed connection validation."
             ) from exc
 
-    def _build_source(self, *, source_name, url, username, password, network_id):
+    def _build_source(
+        self, *, source_name, url, username, password, network_id, tenant_name=None
+    ):
         source_type = (
             ForwardSourceDeploymentChoices.SAAS
             if url.rstrip("/") == "https://fwd.app"
             else ForwardSourceDeploymentChoices.CUSTOM
         )
-        source, _ = ForwardSource.objects.update_or_create(
-            name=source_name,
-            defaults={
-                "type": source_type,
-                "url": url.rstrip("/"),
-                "parameters": {
-                    "username": username,
-                    "password": password,
-                    "verify": True,
-                    "network_id": network_id,
-                },
+        fields = {
+            "type": source_type,
+            "url": url.rstrip("/"),
+            "parameters": {
+                "username": username,
+                "password": password,
+                "verify": True,
+                "network_id": network_id,
             },
-        )
+        }
+        # Names are unique per tenant only, so the row is found by both.
+        source = find_by_name(ForwardSource, source_name, tenant_name)
+        if source is None:
+            source = ForwardSource(
+                name=source_name, tenant=_command_tenant(tenant_name)
+            )
+        for field, value in fields.items():
+            setattr(source, field, value)
+        source.save()
         source.full_clean()
         source.save()
         return source
@@ -299,7 +328,10 @@ class Command(BaseCommand):
         max_changes_per_staging_item,
         enable_bulk_orm,
     ):
-        existing_sync = ForwardSync.objects.filter(name=sync_name).first()
+        # A sync's tenant is its source's; another tenant may use the same name.
+        existing_sync = ForwardSync.objects.filter(
+            name=sync_name, tenant_id=source.tenant_id
+        ).first()
         parameters = dict(getattr(existing_sync, "parameters", {}) or {})
         parameters.update(
             {
@@ -313,6 +345,7 @@ class Command(BaseCommand):
             parameters[model_string] = model_string in selected_models
         sync, _ = ForwardSync.objects.update_or_create(
             name=sync_name,
+            tenant_id=source.tenant_id,
             defaults={
                 "source": source,
                 "user": user,

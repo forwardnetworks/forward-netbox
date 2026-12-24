@@ -49,6 +49,7 @@ from netbox_branching.models import (  # noqa: E402
     ChangeDiff,
 )
 
+from tenancy.models import Tenant  # noqa: E402
 from forward_netbox.choices import FORWARD_SUPPORTED_MODELS  # noqa: E402
 from forward_netbox.models import (  # noqa: E402
     ForwardContributorBaseline,
@@ -62,7 +63,7 @@ from forward_netbox.utilities.branch_budget import (  # noqa: E402
     BranchWorkload,
     build_branch_plan,
 )
-from forward_netbox.utilities.branch_lifecycle import run_item_in_branch  # noqa: E402
+from forward_netbox.utilities.plan_item_apply import run_item_in_branch  # noqa: E402
 from forward_netbox.utilities.branching import build_branch_request  # noqa: E402
 from forward_netbox.utilities.executor_base import ForwardExecutorBase  # noqa: E402
 from forward_netbox.utilities.fast_baseline import run_fast_baseline_load  # noqa: E402
@@ -496,6 +497,9 @@ def create_runtime(*, engine, scale, logger):
         username=f"fb-{engine}-{time.time_ns()}"
     )
     source = ForwardSource.objects.create(
+        tenant=Tenant.objects.get_or_create(
+            slug="forward-fixture", defaults={"name": "Forward fixture"}
+        )[0],
         name=f"fb-{engine}-source-{time.time_ns()}",
         type="saas",
         url="https://fwd.app",

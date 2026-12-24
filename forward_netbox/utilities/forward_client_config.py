@@ -6,15 +6,29 @@ change: every function here is a direct extraction of a `ForwardClient`
 method body, called from exactly the same place (`__init__`).
 """
 
-from ..exceptions import ForwardClientError
-from .crypto import decrypt_secret
+from ..ports.credentials import decrypt_secret
+from ..ports.defaults import DEFAULT_FORWARD_API_REQUESTS_PER_MINUTE
+from ..ports.defaults import (  # noqa: F401 - re-exported
+    DEFAULT_FORWARD_API_TIMEOUT_SECONDS,
+)
+from ..ports.defaults import DEFAULT_FORWARD_SAAS_API_REQUESTS_PER_MINUTE
+from ..ports.defaults import DEFAULT_NQE_ASYNC_MAX_POLLS
+from ..ports.defaults import DEFAULT_NQE_ASYNC_POLL_INTERVAL_SECONDS
+from ..ports.defaults import DEFAULT_NQE_FETCH_ALL_MAX_PAGES
+from ..ports.defaults import DEFAULT_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
+from ..ports.defaults import DEFAULT_NQE_PAGE_SIZE
+from ..ports.defaults import (  # noqa: F401 - re-exported
+    FORWARD_SAAS_API_HARD_BLOCK_REQUESTS_PER_MINUTE,
+)
+from ..ports.defaults import MAX_FORWARD_API_REQUESTS_PER_MINUTE
+from ..ports.defaults import MAX_NQE_ASYNC_MAX_POLLS
+from ..ports.defaults import MAX_NQE_ASYNC_POLL_INTERVAL_SECONDS
+from ..ports.defaults import MAX_NQE_FETCH_ALL_MAX_PAGES
+from ..ports.defaults import MAX_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
+from ..ports.defaults import MAX_NQE_PAGE_SIZE
+from ..ports.exceptions import ForwardClientError
 
-DEFAULT_FORWARD_API_TIMEOUT_SECONDS = 1200
 DEFAULT_FORWARD_API_RETRIES = 2
-MAX_NQE_PAGE_SIZE = 10000
-DEFAULT_NQE_PAGE_SIZE = 10000
-DEFAULT_NQE_FETCH_ALL_MAX_PAGES = 5000
-MAX_NQE_FETCH_ALL_MAX_PAGES = 200000
 # Absolute ceiling on rows accumulated in memory by a single fetch_all. The
 # page-count ceiling alone permits ~50M rows (10k page x 5k pages) before
 # firing, enough to OOM the worker on a large unsharded result. Abort earlier
@@ -22,20 +36,6 @@ MAX_NQE_FETCH_ALL_MAX_PAGES = 200000
 # crashing.
 DEFAULT_NQE_FETCH_ALL_MAX_ROWS = 2_000_000
 MAX_NQE_FETCH_ALL_MAX_ROWS = 50_000_000
-DEFAULT_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT = 25
-MAX_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT = 1000
-DEFAULT_FORWARD_API_REQUESTS_PER_MINUTE = 0
-DEFAULT_FORWARD_SAAS_API_REQUESTS_PER_MINUTE = 1800
-FORWARD_SAAS_API_HARD_BLOCK_REQUESTS_PER_MINUTE = 2000
-MAX_FORWARD_API_REQUESTS_PER_MINUTE = 60000
-# Exponential async polling starts at 0.1s, preserving fast-query latency, and
-# uses this value only as the slow-query plateau. At the default 1200-poll
-# budget, a 5s ceiling permits about 100 minutes before the poll-count guard;
-# an enabled per-workload deadline remains the authoritative wall-clock guard.
-DEFAULT_NQE_ASYNC_POLL_INTERVAL_SECONDS = 5.0
-DEFAULT_NQE_ASYNC_MAX_POLLS = 1200
-MAX_NQE_ASYNC_POLL_INTERVAL_SECONDS = 60.0
-MAX_NQE_ASYNC_MAX_POLLS = 10000
 
 
 def decrypt_client_password(raw_password):

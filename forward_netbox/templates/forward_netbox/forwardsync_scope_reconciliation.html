@@ -1,4 +1,5 @@
 {% extends 'generic/object.html' %}
+{% load static %}
 {% load helpers %}
 {% load i18n %}
 
@@ -132,6 +133,12 @@
             <th scope="row">{% trans "In scope, missing from NetBox" %}</th>
             <td>{{ payload.forward_missing_in_netbox }}</td>
           </tr>
+          {% if payload.forward_kubernetes_pods_not_synced %}
+          <tr title="{% trans 'Kubernetes pods Forward lists. They are never written as NetBox devices, so they are not counted as missing.' %}">
+            <th scope="row">{% trans "Kubernetes pods (not synced)" %}</th>
+            <td>{{ payload.forward_kubernetes_pods_not_synced }}</td>
+          </tr>
+          {% endif %}
           {% if payload.unmanaged.untagged_total %}
           <tr title="{% trans 'Devices this sync created that Forward no longer lists under its include tags. This is the uncovered figure, the one the Health card reports. Orphans can read zero while this is large, because a device that left scope is not an orphan until Forward stops reporting it.' %}">
             <th scope="row">{% trans "Uncovered: created by this sync" %}</th>
@@ -178,7 +185,7 @@
         {% endif %}
         {% if perms.ipam.change_prefix %}
         <form method="post" action="{{ tag_delete_eligible_ipam_url }}" class="d-inline"
-              title="{% trans 'Audits global IPAM (prefixes/VLANs/VRFs) against the latest Forward fetch and tags stale objects forward-delete-eligible for manual review. Never deletes.' %}">
+              title="{% trans 'Audits global IPAM (prefixes/VLANs/VRFs) against the complete Forward result for the devices in this sync&#39;s scope and tags stale objects forward-delete-eligible for manual review. A model that cannot be measured keeps its tags. Never deletes.' %}">
           {% csrf_token %}
           <button type="submit" class="btn btn-outline-danger">
             <i class="mdi mdi-tag-remove-outline" aria-hidden="true"></i>&nbsp;{% trans "Tag delete-eligible IPAM" %}
@@ -189,13 +196,17 @@
         <form method="post" class="d-inline"
               action="{% url 'plugins:forward_netbox:forwardsync_prune_stale_hardware_notices' pk=object.pk %}"
               title="{% trans 'Asks Forward which hardware notices it still reports, and removes the ones it does not. A notice is derived data; if it still applied, Forward would still be emitting it. Device types are never deleted.' %}"
-              onsubmit="return confirm('{% trans 'Remove DLM hardware notices Forward no longer reports? The job lists what it clears, and device types are kept.' %}');">
+              data-forward-confirm="{% trans 'Remove DLM hardware notices Forward no longer reports? The job lists what it clears, and device types are kept.' %}">
           {% csrf_token %}
           <button type="submit" class="btn btn-outline-danger">
             <i class="mdi mdi-delete-sweep-outline" aria-hidden="true"></i>&nbsp;{% trans "Clear stale hardware notices" %}
           </button>
         </form>
         {% endif %}
+        <a class="btn btn-outline-secondary" href="{% url 'plugins:forward_netbox:forwardsync_site_move' pk=object.pk %}"
+           title="{% trans 'What a site move left behind, and the VLANs the sync can remove after review.' %}">
+          <i class="mdi mdi-map-marker-path" aria-hidden="true"></i>&nbsp;{% trans "Site move leftovers" %}
+        </a>
         {% if perms.dcim.delete_device %}
         <form method="post" class="d-inline"
               action="{% url 'plugins:forward_netbox:forwardsync_prune_orphans' pk=object.pk %}"
@@ -203,7 +214,7 @@
               {# longer reports - not every out-of-scope device. The ones      #}
               {# Forward still has under different tags are a scoping          #}
               {# decision and are never deleted.                               #}
-              onsubmit="return confirm('{% blocktrans with dev_count=payload.out_of_scope_absence.absent_from_snapshot|default:0 site_count=payload.netbox_empty_orphan_site_count %}Delete {{ dev_count }} device(s) Forward no longer reports, and {{ site_count }} empty site(s)? This also removes their interfaces and IP addresses.{% endblocktrans %}');">
+              data-forward-confirm="{% blocktrans with dev_count=payload.out_of_scope_absence.absent_from_snapshot|default:0 site_count=payload.netbox_empty_orphan_site_count %}Delete {{ dev_count }} device(s) Forward no longer reports, and {{ site_count }} empty site(s)? This also removes their interfaces and IP addresses.{% endblocktrans %}">
           {% csrf_token %}
           {% comment %} The override is offered only when something is actually being
              held, and only here. A scheduled prune has no way to set it - that is
@@ -470,7 +481,7 @@
         {% if perms.netbox_routing.delete_prefixlist %}
           <form method="post"
                 action="{% url 'plugins:forward_netbox:forwardsync_prune_out_of_scope_catalogue' pk=object.pk %}"
-                onsubmit="return confirm('{% blocktrans with count=catalogue_cleanup.entry_count %}Remove up to {{ count }} routing policy entries no in-scope device holds? Held entries are kept.{% endblocktrans %}');">
+                data-forward-confirm="{% blocktrans with count=catalogue_cleanup.entry_count %}Remove up to {{ count }} routing policy entries no in-scope device holds? Held entries are kept.{% endblocktrans %}">
             {% csrf_token %}
             <button type="submit" class="btn btn-sm btn-danger">
               <i class="mdi mdi-delete-sweep-outline" aria-hidden="true"></i>&nbsp;{% trans "Remove out-of-scope routing policy" %}
@@ -553,7 +564,7 @@
           {% if stale_row_cleanup.removable and perms.dcim.delete_interface %}
             <form method="post"
                   action="{% url 'plugins:forward_netbox:forwardsync_remove_stale_device_rows' pk=object.pk %}"
-                  onsubmit="return confirm('{% if stale_row_cleanup.older_than_change_log %}{% blocktrans with count=stale_row_cleanup.removable older=stale_row_cleanup.removable_only_by_option %}Remove up to {{ count }} stale device rows? {{ older }} of them have no create record in the change log and are older than the oldest change NetBox still retains, so NetBox cannot say who made them. By continuing you attest that nobody created or edited those rows by hand. The plan is recomputed first and nothing beyond this preview is removed.{% endblocktrans %}{% else %}{% blocktrans with count=stale_row_cleanup.removable %}Remove up to {{ count }} stale device rows? The plan is recomputed first and nothing beyond this preview is removed.{% endblocktrans %}{% endif %}');">
+                  data-forward-confirm="{% if stale_row_cleanup.older_than_change_log %}{% blocktrans with count=stale_row_cleanup.removable older=stale_row_cleanup.removable_only_by_option %}Remove up to {{ count }} stale device rows? {{ older }} of them have no create record in the change log and are older than the oldest change NetBox still retains, so NetBox cannot say who made them. By continuing you attest that nobody created or edited those rows by hand. The plan is recomputed first and nothing beyond this preview is removed.{% endblocktrans %}{% else %}{% blocktrans with count=stale_row_cleanup.removable %}Remove up to {{ count }} stale device rows? The plan is recomputed first and nothing beyond this preview is removed.{% endblocktrans %}{% endif %}">
               {% csrf_token %}
               <input type="hidden" name="preview_job" value="{{ stale_row_cleanup.preview_job }}">
               <button type="submit" class="btn btn-sm btn-danger">
@@ -709,7 +720,7 @@
           {% if platform_restore.restorable and not platform_restore.preview_refused and perms.dcim.change_device and perms.virtualization.change_virtualmachine and perms.extras.change_configcontext %}
             <form method="post"
                   action="{% url 'plugins:forward_netbox:forwardsync_restore_platforms' pk=object.pk %}"
-                  onsubmit="return confirm('{% blocktrans with count=platform_restore.restorable %}Restore the platform on up to {{ count }} devices, virtual machines and config contexts? The plan is recomputed first and nothing beyond this preview is restored. Each change is logged to you.{% endblocktrans %}');">
+                  data-forward-confirm="{% blocktrans with count=platform_restore.restorable %}Restore the platform on up to {{ count }} devices, virtual machines and config contexts? The plan is recomputed first and nothing beyond this preview is restored. Each change is logged to you.{% endblocktrans %}">
               {% csrf_token %}
               <input type="hidden" name="preview_job" value="{{ platform_restore.preview_job }}">
               <button type="submit" class="btn btn-sm btn-primary">
@@ -735,7 +746,7 @@
           <form method="post" class="mt-2"
                 action="{% url 'plugins:forward_netbox:forwardsync_merge_site_relabel_duplicates' pk=object.pk %}"
                 title="{% trans 'Keeps the older device of each pair at the site the device map reports, and deletes the newer copy - only when the copy carries nothing an operator or another plugin added.' %}"
-                onsubmit="return confirm('{% blocktrans with count=site_relabel_pairs.pair_count %}Merge {{ count }} site-relabel duplicate pair(s)? Each pair keeps the older device and deletes the newer copy.{% endblocktrans %}');">
+                data-forward-confirm="{% blocktrans with count=site_relabel_pairs.pair_count %}Merge {{ count }} site-relabel duplicate pair(s)? Each pair keeps the older device and deletes the newer copy.{% endblocktrans %}">
             {% csrf_token %}
             <button type="submit" class="btn btn-sm btn-danger">
               <i class="mdi mdi-call-merge" aria-hidden="true"></i>&nbsp;{% blocktrans with count=site_relabel_pairs.pair_count %}Merge {{ count }} pair(s){% endblocktrans %}
@@ -848,7 +859,7 @@
             <form method="post" class="mt-2"
                   action="{% url 'plugins:forward_netbox:forwardsync_prune_uncovered' pk=object.pk %}"
                   title="{% trans 'Deletes only the devices Forward no longer reports at all, and only once their absence has outlasted the quarantine. A device Forward still returns without an include tag is a scoping decision and is never deleted, and neither is one this sync did not create.' %}"
-                  onsubmit="return confirm('{% blocktrans with count=payload.unmanaged.owned_prune_candidates %}Delete {{ count }} device(s) this sync created that Forward no longer reports? This also removes their interfaces and IP addresses.{% endblocktrans %}');">
+                  data-forward-confirm="{% blocktrans with count=payload.unmanaged.owned_prune_candidates %}Delete {{ count }} device(s) this sync created that Forward no longer reports? This also removes their interfaces and IP addresses.{% endblocktrans %}">
               {% csrf_token %}
               {% if payload.unmanaged.owned_quarantine.held %}
                 <div class="form-check d-inline-block me-2 align-middle">
@@ -916,3 +927,8 @@
 </div>
 {% endif %}
 {% endblock content %}
+
+{% block javascript %}
+{{ block.super }}
+<script src="{% static 'forward_netbox/js/confirm.js' %}"></script>
+{% endblock javascript %}

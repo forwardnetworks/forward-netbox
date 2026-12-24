@@ -19,9 +19,10 @@ from netbox.models import PrimaryModel
 from netbox.models.features import JobsMixin
 from netbox.models.features import TagsMixin
 from netbox_branching.models import Branch
-from rq.timeouts import JobTimeoutException
 from utilities.querysets import RestrictedQuerySet
 
+from . import job_timeouts
+from . import model_hooks
 from .change_control.choices import ForwardChangeStateChoices
 from .change_control.choices import ForwardChangeVerdictChoices
 from .change_control.choices import ForwardCriterionExpectationChoices
@@ -43,91 +44,12 @@ from .choices import ForwardSourceDeploymentChoices
 from .choices import ForwardSourceStatusChoices
 from .choices import ForwardSyncStatusChoices
 from .choices import ForwardValidationStatusChoices
+from .defaults import DEFAULT_MAX_CHANGES_PER_STAGING_ITEM
+from .defaults import DEFAULT_MAX_ROW_SHRINK_PERCENT
+from .defaults import LATEST_PROCESSED_SNAPSHOT
 from .exceptions import ForwardQueryError
 from .exceptions import ForwardSyncError
-from .utilities.branch_budget import DEFAULT_MAX_CHANGES_PER_STAGING_ITEM
 from .utilities.diagnostics import safe_operation_failure
-from .utilities.forward_api import ForwardClient
-from .utilities.forward_api import get_latest_processed_snapshot
-from .utilities.forward_api import get_networks
-from .utilities.forward_api import get_snapshots
-from .utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
-from .utilities.forward_api import run_nqe_query
-from .utilities.ingestion_merge import (
-    cleanup_merged_branch as cleanup_forward_merged_branch,
-)
-from .utilities.ingestion_merge import (
-    enqueue_merge_job as enqueue_forward_merge_job,
-)
-from .utilities.ingestion_merge import (
-    record_change_totals as record_forward_change_totals,
-)
-from .utilities.ingestion_presentation import (
-    get_advisory_summary as build_ingestion_advisory_summary,
-)
-from .utilities.ingestion_presentation import (
-    get_analysis_summary as build_ingestion_analysis_summary,
-)
-from .utilities.ingestion_presentation import (
-    get_execution_summary as build_ingestion_execution_summary_from_presentation,
-)
-from .utilities.ingestion_presentation import (
-    get_model_results_summary as build_ingestion_model_results_summary,
-)
-from .utilities.ingestion_presentation import (
-    get_snapshot_metrics_summary as build_ingestion_snapshot_metrics_summary,
-)
-from .utilities.ingestion_presentation import (
-    get_snapshot_summary as build_ingestion_snapshot_summary,
-)
-from .utilities.ingestion_presentation import (
-    get_statistics as build_ingestion_statistics,
-)
-from .utilities.ingestion_presentation import (
-    get_workload_summary as build_ingestion_workload_summary,
-)
-from .utilities.logging import SyncLogging
-from .utilities.model_validation import clean_forward_nqe_map
-from .utilities.model_validation import clean_forward_source
-from .utilities.model_validation import clean_forward_sync
-from .utilities.sync_facade import enabled_models as build_enabled_models
-from .utilities.sync_facade import enqueue_sync_job as enqueue_forward_sync_job
-from .utilities.sync_facade import (
-    enqueue_validation_job as enqueue_forward_validation_job,
-)
-from .utilities.sync_facade import get_maps as build_sync_maps
-from .utilities.sync_facade import get_query_parameters as build_sync_query_parameters
-from .utilities.sync_facade import normalize_forward_sync
-from .utilities.sync_facade import resolve_snapshot_id as resolve_forward_snapshot_id
-from .utilities.sync_state import get_advisory_summary as build_sync_advisory_summary
-from .utilities.sync_state import get_analysis_summary as build_sync_analysis_summary
-from .utilities.sync_state import (
-    get_display_parameters as build_sync_display_parameters,
-)
-from .utilities.sync_state import (
-    get_execution_summary as build_sync_execution_summary_from_state,
-)
-from .utilities.sync_state import get_job_logs as get_sync_job_logs
-from .utilities.sync_state import (
-    get_max_changes_per_staging_item as get_state_max_changes_per_staging_item,
-)
-from .utilities.sync_state import (
-    get_model_change_density as get_sync_model_change_density,
-)
-from .utilities.sync_state import (
-    get_model_change_density_profile as get_sync_model_change_density_profile,
-)
-from .utilities.sync_state import get_sync_activity as build_sync_activity
-from .utilities.sync_state import get_workload_summary as build_sync_workload_summary
-from .utilities.sync_state import ready_for_sync as is_sync_ready_for_sync
-from .utilities.sync_state import (
-    set_model_change_density as set_sync_model_change_density,
-)
-from .utilities.sync_state import (
-    set_model_change_density_profile as set_sync_model_change_density_profile,
-)
-from .utilities.validation import DEFAULT_MAX_ROW_SHRINK_PERCENT
-from .utilities.validation import force_allow_validation_run
 
 logger = logging.getLogger("forward_netbox.models")
 
@@ -158,13 +80,9 @@ class ForwardOwnershipReleaseQuerySet(RestrictedQuerySet):
     """Route bulk source/sync deletion through model ownership cleanup."""
 
     def delete(self):
-        from .utilities import ownership
-
         total = 0
         details = {}
-        with ownership.ownership_write_lock(
-            max_wait_seconds=ownership.OWNERSHIP_LOCK_OPERATOR_WAIT_SECONDS
-        ):
+        with model_hooks.get().operator_ownership_write_lock():
             objects = list(self.select_for_update())
             for obj in objects:
                 deleted, deleted_by_model = obj.delete()
@@ -177,7 +95,7 @@ class ForwardOwnershipReleaseQuerySet(RestrictedQuerySet):
 class ForwardSource(ForwardPluginModelDocsMixin, JobsMixin, PrimaryModel):
     objects = ForwardOwnershipReleaseQuerySet.as_manager()
 
-    name = models.CharField(max_length=100, unique=True)
+    name = models.CharField(max_length=100)
     type = models.CharField(
         verbose_name=_("type"),
         max_length=50,
@@ -193,9 +111,28 @@ class ForwardSource(ForwardPluginModelDocsMixin, JobsMixin, PrimaryModel):
     )
     parameters = models.JSONField(blank=True, null=True, default=dict)
     last_synced = models.DateTimeField(blank=True, null=True, editable=False)
+    tenant = models.ForeignKey(
+        to="tenancy.Tenant",
+        on_delete=models.PROTECT,
+        related_name="forward_sources",
+    )
+    # Written only by `forward_tenant_backfill`.
+    tenant_backfill = models.JSONField(blank=True, null=True, editable=False)
 
     class Meta:
         ordering = ("name",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=("id", "tenant"), name="forward_source_id_tenant"
+            ),
+            models.UniqueConstraint(
+                fields=("tenant", "name"),
+                name="forward_source_tenant_name",
+                violation_error_message=_(
+                    "A Forward source with this name already exists."
+                ),
+            ),
+        ]
         verbose_name = _("Forward Source")
         verbose_name_plural = _("Forward Sources")
         db_table = "forward_netbox_source"
@@ -208,7 +145,7 @@ class ForwardSource(ForwardPluginModelDocsMixin, JobsMixin, PrimaryModel):
 
     def clean(self):
         super().clean()
-        clean_forward_source(self)
+        model_hooks.get().clean_source(self)
 
     def save(self, *args, **kwargs):
         # Encrypt the Forward credential at rest so a DB dump/backup never holds a
@@ -216,21 +153,21 @@ class ForwardSource(ForwardPluginModelDocsMixin, JobsMixin, PrimaryModel):
         # re-saving a source that reuses the stored ciphertext does not
         # double-encrypt. Decryption happens where the password is actually used
         # (the ForwardClient); every other reader only checks presence.
-        from .utilities.crypto import encrypt_secret
-
         parameters = self.parameters or {}
         password = parameters.get("password")
         if password:
-            encrypted = encrypt_secret(password)
+            encrypted = model_hooks.get().encrypt_secret(password)
             if encrypted != password:
                 parameters = dict(parameters)
                 parameters["password"] = encrypted
                 self.parameters = parameters
-        super().save(*args, **kwargs)
+        with model_hooks.get().source_write(
+            self, update_fields=kwargs.get("update_fields")
+        ):
+            super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
-        from .signals import enforce_sync_job_safety
-        from .utilities.ownership import release_source_ownership
+        from .delete_guards import enforce_sync_job_safety
 
         with transaction.atomic():
             # Deleting a source cascades to its syncs WITHOUT calling their
@@ -238,11 +175,16 @@ class ForwardSource(ForwardPluginModelDocsMixin, JobsMixin, PrimaryModel):
             # never runs at all.
             for sync in ForwardSync.objects.filter(source=self):
                 enforce_sync_job_safety(sync)
-            release_source_ownership(self)
+            model_hooks.get().release_source_ownership(self)
             return super().delete(*args, **kwargs)
 
+    def reassign_tenant(self, tenant):
+        """Move the source, and everything it owns, to another tenant."""
+        self.tenant = tenant
+        self.save(update_fields=["tenant", "last_updated"])
+
     def get_client(self):
-        return ForwardClient(self)
+        return model_hooks.forward_api().forward_client(self)
 
     def get_masked_parameters(self):
         allowed = {
@@ -299,7 +241,7 @@ class ForwardSource(ForwardPluginModelDocsMixin, JobsMixin, PrimaryModel):
 
     def validate_connection(self):
         client = self.get_client()
-        networks = get_networks(client)
+        networks = model_hooks.forward_api().get_networks(client)
         if not networks:
             raise ForwardSyncError(
                 "Forward credentials are valid, but no networks are available."
@@ -336,9 +278,12 @@ class ForwardSource(ForwardPluginModelDocsMixin, JobsMixin, PrimaryModel):
         if not preview["enabled"] or not network_id:
             return preview
 
+        JobTimeoutException = job_timeouts.job_timeout_exception()
         try:
             client = self.get_client()
-            snapshot = get_latest_processed_snapshot(client, network_id)
+            snapshot = model_hooks.forward_api().get_latest_processed_snapshot(
+                client, network_id
+            )
             snapshot_id = str(snapshot.get("id") or "").strip()
             if not snapshot_id:
                 preview["error"] = (
@@ -350,7 +295,7 @@ class ForwardSource(ForwardPluginModelDocsMixin, JobsMixin, PrimaryModel):
                 "where device.snapshotInfo.result == DeviceSnapshotResult.completed\n"
                 "where device.platform.vendor != Vendor.FORWARD_CUSTOM\n"
             )
-            total_rows = run_nqe_query(
+            total_rows = model_hooks.forward_api().run_nqe_query(
                 client,
                 query=(
                     "foreach device in network.devices\n"
@@ -381,7 +326,7 @@ class ForwardSource(ForwardPluginModelDocsMixin, JobsMixin, PrimaryModel):
                     f"where !({_nqe_string_literal(tag)} in device.tagNames)"
                 )
 
-            scoped_rows = run_nqe_query(
+            scoped_rows = model_hooks.forward_api().run_nqe_query(
                 client,
                 query=(
                     "foreach device in network.devices\n"
@@ -501,17 +446,24 @@ class ForwardNQEMap(ForwardPluginModelDocsMixin, ChangeLoggedModel):
 
     def clean(self):
         super().clean()
-        clean_forward_nqe_map(self)
+        model_hooks.get().clean_nqe_map(self)
 
 
 class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLoggedModel):
     objects = ForwardOwnershipReleaseQuerySet.as_manager()
 
-    name = models.CharField(max_length=100, unique=True)
+    name = models.CharField(max_length=100)
     source = models.ForeignKey(
         to=ForwardSource,
         on_delete=models.CASCADE,
         related_name="syncs",
+    )
+    # Always the source's tenant; the database holds it.
+    tenant = models.ForeignKey(
+        to="tenancy.Tenant",
+        on_delete=models.PROTECT,
+        related_name="+",
+        editable=False,
     )
     status = models.CharField(
         max_length=50,
@@ -548,6 +500,11 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
         ordering = ("pk",)
         verbose_name = _("Forward Sync")
         verbose_name_plural = _("Forward Syncs")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("tenant", "name"), name="forward_netbox_sync_tenant_name"
+            )
+        ]
         db_table = "forward_netbox_sync"
         permissions = (("run_forwardsync", "Can run Forward sync"),)
 
@@ -558,8 +515,7 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
         return reverse("plugins:forward_netbox:forwardsync", args=[self.pk])
 
     def delete(self, *args, **kwargs):
-        from .signals import enforce_sync_job_safety
-        from .utilities.ownership import release_sync_ownership
+        from .delete_guards import enforce_sync_job_safety
 
         with transaction.atomic():
             # Before anything is collected. Django 6.1 deletes the `jobs`
@@ -569,7 +525,7 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
             # it, losing terminal diagnostics, and a standing RQ schedule would
             # keep firing against a sync that no longer exists.
             enforce_sync_job_safety(self)
-            release_sync_ownership(
+            model_hooks.get().release_sync_ownership(
                 self,
                 keep_device_tags=bool(
                     getattr(self, "_keep_device_tags_on_delete", False)
@@ -579,7 +535,7 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
 
     @property
     def logger(self):
-        return getattr(self, "_logger", SyncLogging())
+        return getattr(self, "_logger", model_hooks.logging().sync_logging())
 
     @logger.setter
     def logger(self, value):
@@ -587,7 +543,7 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
 
     @property
     def ready_for_sync(self):
-        return is_sync_ready_for_sync(self)
+        return model_hooks.sync_state().ready_for_sync(self)
 
     @property
     def last_ingestion(self):
@@ -642,8 +598,9 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
         network_id = self.get_network_id()
         if not network_id:
             return False
+        JobTimeoutException = job_timeouts.job_timeout_exception()
         try:
-            snapshots = get_snapshots(client, network_id)
+            snapshots = model_hooks.forward_api().get_snapshots(client, network_id)
         except JobTimeoutException:
             raise
         except Exception:
@@ -658,16 +615,31 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
 
     def clean(self):
         super().clean()
-        clean_forward_sync(self)
-        from .utilities.model_validation import validate_forward_sync_runtime
+        self._validate_name_in_tenant()
+        model_hooks.get().clean_sync(self)
+        model_hooks.get().validate_sync_runtime(self)
 
-        validate_forward_sync_runtime(self)
+    def _validate_name_in_tenant(self):
+        # `tenant` is not a form field, so Django skips the constraint there.
+        if not self.source_id or not self.name:
+            return
+        tenant_id = model_hooks.get().sync_tenant_id(self)
+        others = ForwardSync.objects.filter(tenant_id=tenant_id, name=self.name)
+        if others.exclude(pk=self.pk).exists():
+            raise ValidationError(
+                {"name": _("A Forward sync with this name already exists.")}
+            )
 
     def _force_native_branching_execution(self):
-        normalize_forward_sync(self)
+        model_hooks.sync_facade().normalize_forward_sync(self)
 
     def save(self, *args, **kwargs):
         self._force_native_branching_execution()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is None or {"source", "source_id"} & set(update_fields):
+            self.tenant_id = model_hooks.get().sync_tenant_id(self)
+            if update_fields is not None:
+                kwargs["update_fields"] = {*update_fields, "tenant"}
         super().save(*args, **kwargs)
         if self.scheduled:
             self.enqueue_sync_job()
@@ -679,55 +651,57 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
         return (self.parameters or {}).get("snapshot_id") or LATEST_PROCESSED_SNAPSHOT
 
     def resolve_snapshot_id(self, client=None):
-        return resolve_forward_snapshot_id(self, client=client)
+        return model_hooks.sync_facade().resolve_snapshot_id(self, client=client)
 
     def get_maps(self):
-        return build_sync_maps(self)
+        return model_hooks.sync_facade().get_maps(self)
 
     def get_query_parameters(self):
-        return build_sync_query_parameters(self)
+        return model_hooks.sync_facade().get_query_parameters(self)
 
     def get_model_change_density(self):
-        return get_sync_model_change_density(self)
+        return model_hooks.sync_state().get_model_change_density(self)
 
     def get_model_change_density_profile(self):
-        return get_sync_model_change_density_profile(self)
+        return model_hooks.sync_state().get_model_change_density_profile(self)
 
     def set_model_change_density(self, model_change_density):
-        set_sync_model_change_density(self, model_change_density)
+        model_hooks.sync_state().set_model_change_density(self, model_change_density)
 
     def set_model_change_density_profile(self, model_change_density_profile):
-        set_sync_model_change_density_profile(self, model_change_density_profile)
+        model_hooks.sync_state().set_model_change_density_profile(
+            self, model_change_density_profile
+        )
 
     def get_max_changes_per_staging_item(self):
-        return get_state_max_changes_per_staging_item(
+        return model_hooks.sync_state().get_max_changes_per_staging_item(
             self,
             DEFAULT_MAX_CHANGES_PER_STAGING_ITEM,
         )
 
     def get_model_strings(self):
-        return build_enabled_models(self)
+        return model_hooks.sync_facade().enabled_models(self)
 
     def get_display_parameters(self):
-        return build_sync_display_parameters(
+        return model_hooks.sync_state().get_display_parameters(
             self,
             max_changes_per_staging_item_default=DEFAULT_MAX_CHANGES_PER_STAGING_ITEM,
         )
 
     def get_execution_summary(self):
-        return build_sync_execution_summary_from_state(self)
+        return model_hooks.sync_state().get_execution_summary(self)
 
     def get_analysis_summary(self):
-        return build_sync_analysis_summary(self)
+        return model_hooks.sync_state().get_analysis_summary(self)
 
     def get_workload_summary(self):
-        return build_sync_workload_summary(self)
+        return model_hooks.sync_state().get_workload_summary(self)
 
     def get_advisory_summary(self):
-        return build_sync_advisory_summary(self)
+        return model_hooks.sync_state().get_advisory_summary(self)
 
     def get_sync_activity(self):
-        return build_sync_activity(self)
+        return model_hooks.sync_state().get_sync_activity(self)
 
     def is_model_enabled(self, model_string):
         if model_string not in forward_configured_models():
@@ -739,7 +713,7 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
         )
 
     def enabled_models(self):
-        return build_enabled_models(self)
+        return model_hooks.sync_facade().enabled_models(self)
 
     def enqueue_sync_job(
         self,
@@ -748,7 +722,7 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
         current_job=None,
         force_unchanged=False,
     ):
-        return enqueue_forward_sync_job(
+        return model_hooks.sync_facade().enqueue_sync_job(
             self,
             adhoc=adhoc,
             user=user,
@@ -759,7 +733,7 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
     def enqueue_validation_job(
         self, adhoc=False, user=None, schedule_at=None, interval=None
     ):
-        return enqueue_forward_validation_job(
+        return model_hooks.sync_facade().enqueue_validation_job(
             self, adhoc=adhoc, user=user, schedule_at=schedule_at, interval=interval
         )
 
@@ -770,9 +744,8 @@ class ForwardSync(ForwardPluginModelDocsMixin, JobsMixin, TagsMixin, ChangeLogge
         max_changes_per_staging_item=None,
         force_unchanged=False,
     ):
-        from .utilities.sync_orchestration import run_forward_sync
 
-        return run_forward_sync(
+        return model_hooks.sync_orchestration().run_forward_sync(
             self,
             job=job,
             max_changes_per_staging_item=max_changes_per_staging_item,
@@ -901,14 +874,17 @@ class ForwardValidationRun(ForwardPluginModelDocsMixin, models.Model):
         return reverse("plugins:forward_netbox:forwardvalidationrun", args=[self.pk])
 
     def force_allow(self, *, user, reason):
-        return force_allow_validation_run(self, user=user, reason=reason)
+        return model_hooks.validation().force_allow_validation_run(
+            self, user=user, reason=reason
+        )
 
     @property
     def blocking_next_steps(self):
         """What to do about this run's blocking reasons, one step per kind."""
-        from .utilities.validation_guidance import guidance_for_reasons
 
-        return guidance_for_reasons(self.blocking_reasons)
+        return model_hooks.validation_guidance().guidance_for_reasons(
+            self.blocking_reasons
+        )
 
 
 class ForwardIngestion(ForwardPluginModelDocsMixin, JobsMixin, models.Model):
@@ -996,29 +972,29 @@ class ForwardIngestion(ForwardPluginModelDocsMixin, JobsMixin, models.Model):
         return reverse("plugins:forward_netbox:forwardingestion", args=[self.pk])
 
     def get_snapshot_summary(self):
-        return build_ingestion_snapshot_summary(self)
+        return model_hooks.ingestion_presentation().get_snapshot_summary(self)
 
     def get_snapshot_metrics_summary(self):
-        return build_ingestion_snapshot_metrics_summary(self)
+        return model_hooks.ingestion_presentation().get_snapshot_metrics_summary(self)
 
     def get_model_results_summary(self):
-        return build_ingestion_model_results_summary(self)
+        return model_hooks.ingestion_presentation().get_model_results_summary(self)
 
     def get_execution_summary(self):
-        return build_ingestion_execution_summary_from_presentation(self)
+        return model_hooks.ingestion_presentation().get_execution_summary(self)
 
     def get_analysis_summary(self):
-        return build_ingestion_analysis_summary(self)
+        return model_hooks.ingestion_presentation().get_analysis_summary(self)
 
     def get_workload_summary(self):
-        return build_ingestion_workload_summary(self)
+        return model_hooks.ingestion_presentation().get_workload_summary(self)
 
     def get_advisory_summary(self):
-        return build_ingestion_advisory_summary(self)
+        return model_hooks.ingestion_presentation().get_advisory_summary(self)
 
     @staticmethod
     def get_job_logs(job):
-        return get_sync_job_logs(job)
+        return model_hooks.sync_state().get_job_logs(job)
 
     def enqueue_merge_job(
         self,
@@ -1028,7 +1004,7 @@ class ForwardIngestion(ForwardPluginModelDocsMixin, JobsMixin, models.Model):
         recovery_sync_job_pks=None,
         accept_reported_failures=False,
     ):
-        return enqueue_forward_merge_job(
+        return model_hooks.ingestion_merge().enqueue_merge_job(
             self,
             user,
             remove_branch=remove_branch,
@@ -1061,7 +1037,7 @@ class ForwardIngestion(ForwardPluginModelDocsMixin, JobsMixin, models.Model):
         return int(self.failed_change_count or 0) > 0
 
     def get_statistics(self, stage="sync"):
-        return build_ingestion_statistics(self, stage=stage)
+        return model_hooks.ingestion_presentation().get_statistics(self, stage=stage)
 
     def record_change_totals(
         self,
@@ -1073,7 +1049,7 @@ class ForwardIngestion(ForwardPluginModelDocsMixin, JobsMixin, models.Model):
         updated=0,
         deleted=0,
     ):
-        record_forward_change_totals(
+        model_hooks.ingestion_merge().record_change_totals(
             self,
             applied=applied,
             failed=failed,
@@ -1084,7 +1060,7 @@ class ForwardIngestion(ForwardPluginModelDocsMixin, JobsMixin, models.Model):
         )
 
     def _cleanup_merged_branch(self):
-        cleanup_forward_merged_branch(self)
+        model_hooks.ingestion_merge().cleanup_merged_branch(self)
 
     def sync_merge(
         self,
@@ -1095,9 +1071,8 @@ class ForwardIngestion(ForwardPluginModelDocsMixin, JobsMixin, models.Model):
         merge_attempt=None,
         accept_reported_failures=False,
     ):
-        from .utilities.ingestion_merge import sync_merge_ingestion
 
-        sync_merge_ingestion(
+        model_hooks.ingestion_merge().sync_merge_ingestion(
             self,
             mark_baseline_ready=mark_baseline_ready,
             remove_branch=remove_branch,
@@ -1112,7 +1087,7 @@ class ForwardIngestion(ForwardPluginModelDocsMixin, JobsMixin, models.Model):
         # empties `jobs` before the single-instance delete path's pre_delete
         # ever fires. The queryset.delete() bulk path still goes through the
         # signal only, since it never calls this method.
-        from .signals import protect_ingestion_from_deletion_while_live_or_running
+        from .delete_guards import protect_ingestion_from_deletion_while_live_or_running
 
         with transaction.atomic():
             protect_ingestion_from_deletion_while_live_or_running(self)
@@ -1169,6 +1144,9 @@ class ForwardMergeAttempt(ForwardPluginModelDocsMixin, models.Model):
     process_signal = models.PositiveSmallIntegerField(blank=True, null=True)
     process_signal_name = models.CharField(max_length=32, blank=True, default="")
 
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
+
     class Meta:
         ordering = ("ingestion_id", "-attempt_number")
         verbose_name = _("Forward Merge Attempt")
@@ -1211,6 +1189,9 @@ class ForwardWorkloadState(ForwardPluginModelDocsMixin, models.Model):
     snapshot_id = models.CharField(max_length=100, blank=True, default="")
     is_current = models.BooleanField(default=False, db_index=True)
     created = models.DateTimeField(default=timezone.now, editable=False)
+
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
 
     class Meta:
         ordering = ("sync_id", "model_string", "-ingestion_id")
@@ -1284,6 +1265,9 @@ class ForwardContributorBaseline(ForwardPluginModelDocsMixin, models.Model):
     created = models.DateTimeField(default=timezone.now, editable=False)
     promoted_at = models.DateTimeField(blank=True, null=True)
 
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
+
     class Meta:
         ordering = ("sync_id", "-ingestion_id")
         verbose_name = _("Forward Contributor Baseline")
@@ -1337,6 +1321,9 @@ class ForwardContributorRelation(ForwardPluginModelDocsMixin, models.Model):
     compressed_bytes = models.PositiveBigIntegerField(default=0)
     relation_checksum = models.CharField(max_length=64)
 
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
+
     class Meta:
         ordering = ("baseline_id", "contract_key")
         verbose_name = _("Forward Contributor Relation")
@@ -1368,6 +1355,9 @@ class ForwardContributorRelationChunk(
     payload = models.BinaryField()
     payload_checksum = models.CharField(max_length=64)
     compressed_bytes = models.PositiveIntegerField()
+
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
 
     class Meta:
         ordering = ("relation_id", "sequence")
@@ -1464,6 +1454,9 @@ class ForwardManagedDeviceTag(ForwardPluginModelDocsMixin, models.Model):
     )
     claim_type = models.CharField(max_length=32, choices=ClaimType.choices)
 
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
+
     class Meta:
         ordering = ("tag__name", "claim_type")
         verbose_name = _("Forward Managed Device Tag")
@@ -1494,6 +1487,9 @@ class ForwardPreservedDeviceTagAssignment(ForwardPluginModelDocsMixin, models.Mo
         related_name="+",
     )
     recorded_at = models.DateTimeField(default=timezone.now)
+
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
 
     class Meta:
         ordering = ("tag__name", "device__name")
@@ -1643,6 +1639,9 @@ class ForwardDeviceIdentity(
     )
     snapshot_id = models.CharField(max_length=100, blank=True, default="")
 
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
+
     class Meta:
         ordering = ("sync__name", "source_device_key")
         verbose_name = _("Forward Device Identity")
@@ -1692,6 +1691,9 @@ class ForwardDeviceTagClaim(
     )
     claim_type = models.CharField(max_length=32, choices=ClaimType.choices)
     snapshot_id = models.CharField(max_length=100, blank=True, default="")
+
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
 
     class Meta:
         ordering = ("sync__name", "device__name", "tag__name", "claim_type")
@@ -1743,6 +1745,9 @@ class ForwardDeviceAbsence(ForwardPluginModelDocsMixin, models.Model):
     last_absent_at = models.DateTimeField()
     last_absent_snapshot_id = models.CharField(max_length=100, blank=True, default="")
 
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
+
     class Meta:
         ordering = ("sync__name", "device__name")
         verbose_name = _("Forward Device Absence")
@@ -1770,6 +1775,9 @@ class ForwardManagedVirtualContext(ForwardPluginModelDocsMixin, models.Model):
         on_delete=models.PROTECT,
         related_name="+",
     )
+
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
 
     class Meta:
         ordering = ("virtual_context__device__name", "virtual_context__name")
@@ -1810,6 +1818,9 @@ class ForwardVirtualParentClaim(
         related_name="+",
     )
     snapshot_id = models.CharField(max_length=100, blank=True, default="")
+
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
 
     class Meta:
         ordering = ("sync__name", "device__name")
@@ -1892,6 +1903,9 @@ class ForwardOwnershipReconciliation(
     started_at = models.DateTimeField(default=timezone.now)
     completed_at = models.DateTimeField(blank=True, null=True)
 
+    # Internal bookkeeping: not offered as an object type (custom fields, ...).
+    _netbox_private = True
+
     class Meta:
         ordering = ("sync__name", "domain")
         verbose_name = _("Forward Ownership Reconciliation")
@@ -1906,6 +1920,48 @@ class ForwardOwnershipReconciliation(
 
     def __str__(self):
         return f"{self.sync}: {self.domain} @ {self.generation}"
+
+
+class ForwardAdoptedRow(ForwardPluginModelDocsMixin, models.Model):
+    """A row a sync did not create but took as its own.
+
+    It follows a reassignment of the source and is never a reason to delete the row.
+    """
+
+    class Kind(models.TextChoices):
+        ADOPTED = "adopted", _("Adopted")
+        ASSIGNED = "assigned", _("Assigned")
+
+    sync = models.ForeignKey(
+        to="ForwardSync",
+        on_delete=models.CASCADE,
+        related_name="adopted_rows",
+    )
+    content_type = models.ForeignKey(
+        to=ContentType,
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    object_id = models.PositiveBigIntegerField()
+    kind = models.CharField(max_length=16, choices=Kind.choices, default=Kind.ADOPTED)
+    adopted_at = models.DateTimeField(auto_now_add=True)
+
+    objects = RestrictedQuerySet.as_manager()
+
+    class Meta:
+        ordering = ("pk",)
+        verbose_name = _("Forward Adopted Row")
+        verbose_name_plural = _("Forward Adopted Rows")
+        db_table = "forward_netbox_adopted_row"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("sync", "content_type", "object_id"),
+                name="forward_adopted_row_identity",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.content_type_id}:{self.object_id}"
 
 
 class ForwardDeviceAnalysis(ForwardPluginModelDocsMixin, ChangeLoggedModel):
@@ -1983,8 +2039,6 @@ class ForwardChangeQuerySet(RestrictedQuerySet):
     """
 
     def delete(self):
-        from .change_control.branch_gate import ensure_change_may_be_deleted
-
         from netbox_branching.choices import BranchStatusChoices
 
         blocking = (
@@ -1998,14 +2052,14 @@ class ForwardChangeQuerySet(RestrictedQuerySet):
             .first()
         )
         if blocking is not None:
-            ensure_change_may_be_deleted(blocking)
+            model_hooks.get().ensure_change_may_be_deleted(blocking)
         return super().delete()
 
     delete.alters_data = True
     delete.queryset_only = True
 
 
-class ForwardChange(ForwardPluginModelDocsMixin, PrimaryModel):
+class ForwardChange(ForwardPluginModelDocsMixin, JobsMixin, PrimaryModel):
     """A network change, gated on what Forward saw before and after it.
 
     The branch merges when this reaches CLOSED, not when it is APPROVED.
@@ -2122,9 +2176,7 @@ class ForwardChange(ForwardPluginModelDocsMixin, PrimaryModel):
     objects = ForwardChangeQuerySet.as_manager()
 
     def delete(self, *args, **kwargs):
-        from .change_control.branch_gate import ensure_change_may_be_deleted
-
-        ensure_change_may_be_deleted(self)
+        model_hooks.get().ensure_change_may_be_deleted(self)
         return super().delete(*args, **kwargs)
 
     def __str__(self):

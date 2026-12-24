@@ -1,7 +1,8 @@
 from django.core.exceptions import ObjectDoesNotExist
 
-from ..exceptions import ForwardDependencySkipError
-from ..exceptions import ForwardSearchError
+from ..ports.exceptions import ForwardDependencySkipError
+from ..ports.exceptions import ForwardSearchError
+from ..ports.writer_shared_constants import MODULE_NATIVE_ROW_NOT_COMPARABLE
 
 
 def delete_dcim_inventoryitem(runner, row):
@@ -95,9 +96,6 @@ def delete_dcim_module(runner, row):
         Module,
         [{"device": device, "module_bay": module_bay}],
     )
-
-
-MODULE_NATIVE_ROW_NOT_COMPARABLE = "module-native-row-not-comparable"
 
 
 def apply_dcim_inventoryitem(runner, row, *, preview=False):

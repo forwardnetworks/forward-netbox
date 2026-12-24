@@ -9,14 +9,13 @@ from pathlib import Path
 
 REQUIRED_COMPONENTS = {
     "forward-netbox": None,
-    "forward-sdk": "0.1.40",
+    "forward-sdk": "26.12.0",
     "httpx": "0.28.1",
-    "netbox": "4.7.4",
-    # netbox-dlm 0.10.0 is the one optional plugin that runs on 4.7. The other
-    # four each declare a max_version in the 4.6 series, so the artifact cannot
-    # contain them.
-    "netbox-dlm": "0.10.1",
-    "netboxlabs-netbox-branching": "1.2.3",
+    "netbox": "4.8.0-beta1",
+    # netbox-routing is the one optional plugin installed on NetBox 4.8;
+    # netbox-dlm, netbox-validity and netbox-peering-manager cap below it.
+    "netbox-routing": "0.5.1",
+    "netboxlabs-netbox-branching": "1.3.0b1",
     "pyzipper": "0.4.0",
 }
 

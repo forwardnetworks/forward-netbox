@@ -22,9 +22,11 @@
 # device-scoped models it returns `device:<name>`, which every row of that
 # device shares. Both are fine for sharding and wrong for deciding what to
 # delete.
+from . import tenant_scope
 from .branch_budget import row_coalesce_field_is_complete
 from .contributor_baseline import ContributorBaselineUnavailable
 from .contributor_baseline import iter_relation_entries
+from .sync_vmware import VMWARE_REMOVAL_MODELS
 
 # An independent brake, deliberately NOT the validation row-shrink guard.
 #
@@ -204,8 +206,22 @@ DIFF_REMOVAL_REFUSED_MODELS = frozenset(
         "ipam.vlan",
         "ipam.vrf",
         "netbox_dlm.softwareversion",
+        # Removed only by the VMware step's own producer (VMWARE_REMOVAL_MODELS
+        # in sync_vmware.py), never by a diff, a baseline or a tag-scope prune.
+        "virtualization.cluster",
+        "virtualization.virtualmachine",
+        "virtualization.vminterface",
     }
 )
+
+
+# The opt-in VMware sync's own removal gate lives with its planning
+# (`sync_vmware.VMWARE_REMOVAL_MODELS` and `vmware_removals_allowed`), so the
+# VMware step does not import this module. Those models must stay refused by
+# every generic producer here: a diff, a baseline or a scope prune knows
+# nothing of the `forward-vmware` tag or of the step.
+if not VMWARE_REMOVAL_MODELS <= DIFF_REMOVAL_REFUSED_MODELS:
+    raise ImportError("VMware models must be refused by the generic removal paths")
 
 
 # Models the operator's tag-scope prune may remove. The THIRD producer, found
@@ -315,6 +331,8 @@ def network_complete_removals(model_string, *, current_rows):
         return [], ""
     if not current_rows:
         return [], "the result was empty, which cannot be told from a failed fetch"
+    if tenant_scope.shared_estate():
+        return [], "more than one tenant owns a source, and these rows have no tenant"
     if model_string == "netbox_dlm.hardwarenotice":
         from .dlm_notice_audit import emitted_device_type_slugs
         from .dlm_notice_audit import stale_hardware_notices

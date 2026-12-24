@@ -7,14 +7,15 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from drf_spectacular.utils import extend_schema
 from drf_spectacular.utils import OpenApiResponse
+from netbox.api.authentication import TokenPermissions
 from netbox.api.viewsets import NetBoxModelViewSet
 from netbox.api.viewsets import NetBoxReadOnlyModelViewSet
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from ..exceptions import ForwardConnectivityError
-from ..exceptions import ForwardSyncError
+from ..ports.exceptions import ForwardConnectivityError
+from ..ports.exceptions import ForwardSyncError
 from .serializers import EmptySerializer
 from .serializers import ForwardDeviceAnalysisSerializer
 from .serializers import ForwardDriftPolicySerializer
@@ -26,29 +27,24 @@ from .serializers import ForwardSyncSerializer
 from .serializers import ForwardValidationRunOverrideSerializer
 from .serializers import ForwardValidationRunSerializer
 from .serializers import JobScheduleRequestSerializer
-from forward_netbox.filtersets import ForwardDeviceAnalysisFilterSet
-from forward_netbox.filtersets import ForwardDriftPolicyFilterSet
-from forward_netbox.filtersets import ForwardNQEMapFilterSet
-from forward_netbox.filtersets import ForwardSourceFilterSet
-from forward_netbox.filtersets import ForwardSyncFilterSet
-from forward_netbox.filtersets import ForwardValidationRunFilterSet
-from forward_netbox.models import ForwardDeviceAnalysis
-from forward_netbox.models import ForwardDriftPolicy
-from forward_netbox.models import ForwardIngestion
-from forward_netbox.models import ForwardIngestionIssue
-from forward_netbox.models import ForwardNQEMap
-from forward_netbox.models import ForwardSource
-from forward_netbox.models import ForwardSync
-from forward_netbox.models import ForwardValidationRun
-from forward_netbox.utilities.forward_api import get_committed_nqe_query
-from forward_netbox.utilities.forward_api import get_latest_processed_snapshot
-from forward_netbox.utilities.forward_api import get_networks
-from forward_netbox.utilities.forward_api import get_nqe_query_history
-from forward_netbox.utilities.forward_api import get_nqe_repository_query_index
-from forward_netbox.utilities.forward_api import get_snapshots
-from forward_netbox.utilities.forward_api import LATEST_COLLECTED_SNAPSHOT
-from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
-from forward_netbox.utilities.forward_api import run_nqe_query
+from .serializers import SiteMoveRemovalRequestSerializer
+from forward_netbox.ports.forward_api import get_committed_nqe_query
+from forward_netbox.ports.forward_api import get_latest_processed_snapshot
+from forward_netbox.ports.forward_api import get_networks
+from forward_netbox.ports.forward_api import get_nqe_query_history
+from forward_netbox.ports.forward_api import get_nqe_repository_query_index
+from forward_netbox.ports.forward_api import get_snapshots
+from forward_netbox.ports.forward_api import LATEST_COLLECTED_SNAPSHOT
+from forward_netbox.ports.forward_api import LATEST_PROCESSED_SNAPSHOT
+from forward_netbox.ports.forward_api import run_nqe_query
+from forward_netbox.ports.models import ForwardDeviceAnalysis
+from forward_netbox.ports.models import ForwardDriftPolicy
+from forward_netbox.ports.models import ForwardIngestion
+from forward_netbox.ports.models import ForwardIngestionIssue
+from forward_netbox.ports.models import ForwardNQEMap
+from forward_netbox.ports.models import ForwardSource
+from forward_netbox.ports.models import ForwardSync
+from forward_netbox.ports.models import ForwardValidationRun
 from forward_netbox.utilities.query_binding import builtin_filename_to_query_default
 from forward_netbox.utilities.query_binding import query_filename_from_path
 
@@ -114,7 +110,7 @@ def _commit_display(commit):
 class ForwardSourceViewSet(NetBoxModelViewSet):
     queryset = ForwardSource.objects.all()
     serializer_class = ForwardSourceSerializer
-    filterset_class = ForwardSourceFilterSet
+    filterset_class = None
 
     @action(detail=False, methods=["get"], url_path="available-networks")
     def available_networks(self, request):
@@ -351,7 +347,7 @@ class ForwardSourceViewSet(NetBoxModelViewSet):
 class ForwardNQEMapViewSet(NetBoxModelViewSet):
     queryset = ForwardNQEMap.objects.select_related("netbox_model")
     serializer_class = ForwardNQEMapSerializer
-    filterset_class = ForwardNQEMapFilterSet
+    filterset_class = None
 
     @action(detail=False, methods=["get"], url_path="available-query-folders")
     def available_query_folders(self, request):
@@ -359,7 +355,9 @@ class ForwardNQEMapViewSet(NetBoxModelViewSet):
         repository = (request.GET.get("repository") or "org").strip().lower()
         q = (request.GET.get("q") or "").strip().lower()
         try:
-            source = ForwardSource.objects.get(pk=source_id)
+            source = ForwardSource.objects.restrict(request.user, "view").get(
+                pk=source_id
+            )
         except (ForwardSource.DoesNotExist, TypeError, ValueError):
             return Response(
                 {
@@ -415,7 +413,9 @@ class ForwardNQEMapViewSet(NetBoxModelViewSet):
         model_string = _normalize_model_string(request.GET.get("model_string"))
         q = (request.GET.get("q") or "").strip().lower()
         try:
-            source = ForwardSource.objects.get(pk=source_id)
+            source = ForwardSource.objects.restrict(request.user, "view").get(
+                pk=source_id
+            )
         except (ForwardSource.DoesNotExist, TypeError, ValueError):
             return Response(
                 {
@@ -494,7 +494,9 @@ class ForwardNQEMapViewSet(NetBoxModelViewSet):
                 }
             )
         try:
-            source = ForwardSource.objects.get(pk=source_id)
+            source = ForwardSource.objects.restrict(request.user, "view").get(
+                pk=source_id
+            )
         except (ForwardSource.DoesNotExist, TypeError, ValueError):
             return Response(
                 {
@@ -556,10 +558,63 @@ class ForwardNQEMapViewSet(NetBoxModelViewSet):
         return Response({"count": len(results), "results": results})
 
 
+class TokenRunSyncPermission(TokenPermissions):
+    """Require ``run_forwardsync`` where a POST would otherwise map to add.
+
+    Core's ``TokenSyncPermission`` for data sources, for the sync's actions.
+    """
+
+    perms_map = {
+        **TokenPermissions.perms_map,
+        "POST": ["%(app_label)s.run_%(model_name)s"],
+    }
+
+    def has_permission(self, request, view):
+        # Name the missing permission, as the actions' own refusals do.
+        if not request.user.has_perm("forward_netbox.run_forwardsync"):
+            self.message = (
+                "This user does not have the `forward_netbox.run_forwardsync` "
+                "permission."
+            )
+        return super().has_permission(request, view)
+
+
+class TokenChangeOnPostPermission(TokenPermissions):
+    """A POST action that edits the object needs change, not add."""
+
+    perms_map = {
+        **TokenPermissions.perms_map,
+        "POST": ["%(app_label)s.change_%(model_name)s"],
+    }
+
+
 class ForwardSyncViewSet(NetBoxModelViewSet):
     queryset = ForwardSync.objects.all()
     serializer_class = ForwardSyncSerializer
-    filterset_class = ForwardSyncFilterSet
+    filterset_class = None
+
+    def _is_sync_action(self):
+        # Every POST but creating a sync acts on an existing one. The webhook
+        # authenticates by its own secret and declares no permission classes.
+        # Schema generation asks for permissions with no request.
+        method = getattr(self.request, "method", None)
+        return method == "POST" and self.action not in (
+            None,
+            "create",
+            "webhook",
+        )
+
+    def get_permissions(self):
+        if self._is_sync_action():
+            return [TokenRunSyncPermission()]
+        return super().get_permissions()
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # The base class restricted a POST by "add"; an action is limited by
+        # the user's "run" object permissions instead.
+        if self._is_sync_action() and request.user.is_authenticated:
+            self.queryset = type(self).queryset.all().restrict(request.user, "run")
 
     # A REST PATCH/PUT that changes the standing-schedule intent keys must
     # take effect immediately (the form path already reconciles on save).
@@ -621,7 +676,9 @@ class ForwardSyncViewSet(NetBoxModelViewSet):
             },
         ]
         try:
-            source = ForwardSource.objects.get(pk=source_id)
+            source = ForwardSource.objects.restrict(request.user, "view").get(
+                pk=source_id
+            )
         except (ForwardSource.DoesNotExist, TypeError, ValueError):
             return Response({"count": len(results), "results": results})
 
@@ -709,10 +766,12 @@ class ForwardSyncViewSet(NetBoxModelViewSet):
         )
         if not sync or not configured or not hmac.compare_digest(provided, configured):
             raise PermissionDenied("Invalid webhook credentials.")
-        from ..jobs import _sync_has_active_job
+        from ..ports import job_dispatch
 
         for job_suffix in ("adhoc", "scheduled"):
-            if _sync_has_active_job(sync, f"{sync.name} - {job_suffix}"):
+            if job_dispatch.get().sync_has_active_job(
+                sync, f"{sync.name} - {job_suffix}"
+            ):
                 return Response(
                     {"status": "already_running"},
                     status=status.HTTP_202_ACCEPTED,
@@ -871,7 +930,7 @@ class ForwardSyncViewSet(NetBoxModelViewSet):
             return Response(
                 {
                     "status": "blocked_by_sync_run",
-                    "job_id": exc.job.pk,
+                    "job_id": getattr(exc.job, "pk", None),
                     "detail": (
                         "This operation is blocked while a Forward sync job is active."
                     ),
@@ -1141,6 +1200,58 @@ class ForwardSyncViewSet(NetBoxModelViewSet):
             ),
         },
     )
+    @action(detail=True, methods=["post"], url_path="site-move-preview")
+    def site_move_preview(self, request, pk):
+        """List the VLANs a site move left that may be removed.
+
+        Queues the job that asks Forward for its complete result; deletes nothing.
+        """
+        return self._enqueue_button_job_response(request, "site_move_preview")
+
+    @extend_schema(
+        methods=["post"],
+        request=SiteMoveRemovalRequestSerializer(),
+        responses={
+            201: JobSerializer(),
+            202: OpenApiResponse(
+                description=(
+                    '{"status": "already_running"|"blocked_by_sync_run", '
+                    '"job_id": N}'
+                )
+            ),
+        },
+    )
+    @action(detail=True, methods=["post"], url_path="site-move-remove-vlans")
+    def site_move_remove_vlans(self, request, pk):
+        """Remove the VLANs a reviewed site-move preview listed.
+
+        Body: `{"preview_job": N}`, the completed preview job reviewed. The job
+        refuses, deleting nothing, without one, so a caller previews first exactly
+        as the page does.
+        """
+        try:
+            preview_job_pk = int((request.data or {}).get("preview_job") or 0)
+        except (AttributeError, TypeError, ValueError):
+            preview_job_pk = 0
+        return self._enqueue_button_job_response(
+            request,
+            "site_move_remove_vlans",
+            job_kwargs=({"preview_job_pk": preview_job_pk} if preview_job_pk else None),
+        )
+
+    @extend_schema(
+        methods=["post"],
+        request=EmptySerializer(),
+        responses={
+            201: JobSerializer(),
+            202: OpenApiResponse(
+                description=(
+                    '{"status": "already_running"|"blocked_by_sync_run", '
+                    '"job_id": N}'
+                )
+            ),
+        },
+    )
     @action(detail=True, methods=["post"], url_path="restore-platforms")
     def restore_platforms(self, request, pk):
         # Restores within the latest completed preview; the job refuses without
@@ -1245,7 +1356,7 @@ class ForwardSyncViewSet(NetBoxModelViewSet):
             return Response(
                 {
                     "status": "blocked_by_sync_run",
-                    "job_id": exc.job.pk,
+                    "job_id": getattr(exc.job, "pk", None),
                     "detail": (
                         "This operation is blocked while a Forward sync job "
                         "is active."
@@ -1342,7 +1453,7 @@ class ForwardSyncViewSet(NetBoxModelViewSet):
             return Response(
                 {
                     "status": "blocked_by_sync_run",
-                    "job_id": exc.job.pk,
+                    "job_id": getattr(exc.job, "pk", None),
                     "detail": (
                         "This operation is blocked while a Forward sync job "
                         "is active."
@@ -1488,19 +1599,29 @@ class ForwardIngestionIssueViewSet(NetBoxReadOnlyModelViewSet):
 class ForwardDeviceAnalysisViewSet(NetBoxModelViewSet):
     queryset = ForwardDeviceAnalysis.objects.all()
     serializer_class = ForwardDeviceAnalysisSerializer
-    filterset_class = ForwardDeviceAnalysisFilterSet
+    filterset_class = None
 
 
 class ForwardDriftPolicyViewSet(NetBoxModelViewSet):
     queryset = ForwardDriftPolicy.objects.all()
     serializer_class = ForwardDriftPolicySerializer
-    filterset_class = ForwardDriftPolicyFilterSet
+    filterset_class = None
 
 
 class ForwardValidationRunViewSet(NetBoxReadOnlyModelViewSet):
     queryset = ForwardValidationRun.objects.all()
     serializer_class = ForwardValidationRunSerializer
-    filterset_class = ForwardValidationRunFilterSet
+    filterset_class = None
+
+    def get_permissions(self):
+        if self.action == "force_allow":
+            return [TokenChangeOnPostPermission()]
+        return super().get_permissions()
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if self.action == "force_allow" and request.user.is_authenticated:
+            self.queryset = type(self).queryset.all().restrict(request.user, "change")
 
     @extend_schema(
         methods=["post"],

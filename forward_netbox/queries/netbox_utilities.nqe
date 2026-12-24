@@ -153,6 +153,47 @@ export normalizeDevicePlatformName(device: Device) =
     if isPresent(device.platform.osVersion) then device.platform.osVersion else ""
   );
 
+// BEGIN Kubernetes pod tests
+// Forward 26.12 models each Kubernetes pod as a device `<cp>_<namespace>_<pod>`
+// (vendor UNKNOWN, device type OTHER) with exactly two interfaces, `node_port`
+// and `containers_port`. The node the pod runs on has an interface named
+// `<namespace>_<pod>` linked to the pod's `node_port`. Both tests read only the
+// row's own device. Device-keyed queries select them as the `kubernetes_pod`
+// column and the sync skips flagged rows; catalogue queries leave pods out.
+export isKubernetesPod(device: Device) =
+  device.platform.vendor == Vendor.UNKNOWN
+  && device.platform.deviceType == DeviceType.OTHER
+  && length(device.interfaces) == 2
+  && any(foreach pod_interface in device.interfaces select pod_interface.name == "node_port")
+  && any(foreach pod_interface in device.interfaces select pod_interface.name == "containers_port");
+
+// Whether interface `interface_name` on device `node_name` is linked to
+// interface `linked_interface` on device `linked_device` as a pod link: the
+// linked end is `node_port` on a device named `<cp>_<interface_name>`, and
+// `node_name` starts with the same `<cp>_`.
+export isKubernetesPodLinkNamed(
+  node_name: String,
+  interface_name: String,
+  linked_device: String,
+  linked_interface: String
+) =
+  any(
+    foreach cp_length in [length(linked_device) - length(interface_name)]
+    where linked_interface == "node_port"
+    where cp_length > 1
+    where substring(linked_device, cp_length, length(linked_device)) == interface_name
+    where substring(linked_device, cp_length - 1, cp_length) == "_"
+    where length(node_name) > cp_length
+    select substring(node_name, 0, cp_length) == substring(linked_device, 0, cp_length)
+  );
+
+export isKubernetesPodLink(device: Device, interface: Iface) =
+  any(
+    foreach link in interface.links
+    select isKubernetesPodLinkNamed(device.name, interface.name, link.deviceName, link.ifaceName)
+  );
+// END Kubernetes pod tests
+
 export slugify(value: String) =
   replaceRegexMatches(
     replaceRegexMatches(

@@ -7,9 +7,10 @@ from netbox_branching.contextvars import active_branch
 from netbox_branching.models import ChangeDiff
 from rq.timeouts import JobTimeoutException
 
-from .constraint_diagnosis import annotate_integrity_error
-from .context_ip_copies import exclude_context_copies
-from .context_ip_copies import role_for_new_address
+from ..ports.tenancy import tenant_scope
+from ..ports.writer_services import annotate_integrity_error
+from ..ports.writer_services import exclude_context_copies
+from ..ports.writer_services import role_for_new_address
 
 # Fields the bulk engines must set on CREATE but preserve on UPDATE, matching the
 # adapter's intent. Platform-map manufacturer values are authoritative in this
@@ -39,6 +40,24 @@ def _chunks(items, size=_APPLY_LOOKUP_CHUNK_SIZE):
 # by pair is what keeps the query shape indexable; the number only bounds the
 # result size.
 _DEVICE_LOOKUP_CHUNK_SIZE = 200
+
+
+def _take(runner, obj, *, preview=False):
+    """Stamp a row about to be created; adopt a matched one with no tenant."""
+    rules = tenant_scope.get()
+    scope = rules.scope_of(runner)
+    if obj.pk is None:
+        rules.stamp(scope, obj)
+    elif not preview:
+        rules.admit(scope, obj)
+
+
+def _without_vmware_hosts(queryset):
+    """Rows keyed by device name never resolve to a VMware sync's ESXi host; `sync_primitives`
+    states the rule."""
+    from .sync_primitives import devices_by_name_excluding_vmware_hosts
+
+    return devices_by_name_excluding_vmware_hosts(queryset)
 
 
 def _interfaces_by_device_and_name(pairs, *, devices_by_name):
@@ -478,8 +497,10 @@ def bulk_orm_delete_prefixes(runner, rows: list[dict[str, Any]]):
     from netbox.context import current_request
     from utilities.exceptions import AbortRequest
 
-    from .bulk_delete import collector_delete_without_model_signals
-    from .sync_reporting import _increment_ingestion_delete_totals
+    from ..ports.unit_of_work import collector_delete_without_model_signals
+    from ..ports.writer_services import (
+        increment_ingestion_delete_totals as _increment_ingestion_delete_totals,
+    )
 
     rows = list(rows)
     if not rows:
@@ -582,6 +603,28 @@ def bulk_orm_delete_prefixes(runner, rows: list[dict[str, Any]]):
     )
     runner.events_clearer.clear()
     return True
+
+
+def _drop_out_of_range_vlan_rows(runner, rows, *, preview):
+    """VLAN rows NetBox can store; each other row is counted as skipped.
+
+    Dropped before the sites are made, so a row that is skipped creates nothing.
+    `full_clean` would refuse such a row and fail the whole apply. Under
+    ``preview`` nothing is recorded; the row is simply not compared.
+    """
+    from .sync_primitives import record_vlan_row_out_of_range
+    from .sync_primitives import vlan_id_in_range
+
+    kept = []
+    for row in rows:
+        if vlan_id_in_range(row.get("vid")) is not None:
+            kept.append(row)
+            continue
+        if preview:
+            continue
+        record_vlan_row_out_of_range(runner, row)
+        runner.logger.increment_statistics("ipam.vlan", outcome="skipped")
+    return kept
 
 
 def bulk_orm_apply_simple_models(
@@ -782,6 +825,7 @@ def bulk_orm_apply_simple_models(
     manufacturer_by_slug = {}
     manufacturer_by_name = {}
     if model_string == "ipam.vlan":
+        rows = _drop_out_of_range_vlan_rows(runner, rows, preview=preview)
         site_rows = [
             {"name": row.get("site"), "slug": row.get("site_slug") or row.get("site")}
             for row in rows
@@ -988,6 +1032,7 @@ def bulk_orm_apply_simple_models(
                 break
         if existing is None:
             obj = model(**values)
+            _take(runner, obj)
             # The existing-object lookup above already proved this identity is
             # absent, so validate_unique/validate_constraints (a DB query per row)
             # is redundant; a genuine constraint violation still surfaces via the
@@ -1016,6 +1061,7 @@ def bulk_orm_apply_simple_models(
             runner.logger.increment_statistics(model_string, outcome="applied")
             runner.events_clearer.increment()
             continue
+        _take(runner, existing, preview=preview)
         changed_values = []
         for field_name in fields:
             if field_name in create_only_fields:
@@ -1175,9 +1221,9 @@ def bulk_orm_apply_macaddress(runner, rows: list[dict[str, Any]], *, preview=Fal
     from django.core.exceptions import ValidationError
     from django.db import transaction
 
-    from ..exceptions import ForwardDependencySkipError
-    from ..exceptions import ForwardSearchError
-    from ..exceptions import ForwardSyncDataError
+    from ..ports.exceptions import ForwardDependencySkipError
+    from ..ports.exceptions import ForwardSearchError
+    from ..ports.exceptions import ForwardSyncDataError
 
     interface_content_type = runner._content_type_for(Interface)
     device_names = {
@@ -1197,7 +1243,7 @@ def bulk_orm_apply_macaddress(runner, rows: list[dict[str, Any]], *, preview=Fal
 
     devices_by_name = {}
     for batch in _chunks(list(device_names)):
-        for device in Device.objects.filter(name__in=batch):
+        for device in _without_vmware_hosts(Device.objects.filter(name__in=batch)):
             devices_by_name[device.name] = device
     interfaces_by_key = _interfaces_by_device_and_name(
         interface_pairs, devices_by_name=devices_by_name
@@ -1620,10 +1666,10 @@ def bulk_orm_apply_interface(
     from django.core.exceptions import ValidationError
     from django.db import transaction
 
-    from ..exceptions import ForwardDependencySkipError
-    from ..exceptions import ForwardSearchError
-    from .diagnostics import is_preexisting_rule_rejection
-    from .interface_naming import canonical_interface_key
+    from ..ports.exceptions import ForwardDependencySkipError
+    from ..ports.exceptions import ForwardSearchError
+    from ..ports.diagnostics import is_preexisting_rule_rejection
+    from ..ports.interface_naming import canonical_interface_key
     from .sync_interface import _interface_untagged_vlan
     from .sync_interface import stale_cross_site_untagged_vlan
     from .sync_primitives import forget_lookup_object
@@ -1709,7 +1755,7 @@ def bulk_orm_apply_interface(
     device_names = {row.get("device") for row in rows if row.get("device")}
     devices_by_name = {}
     for batch in _chunks(list(device_names)):
-        for device in Device.objects.filter(name__in=batch):
+        for device in _without_vmware_hosts(Device.objects.filter(name__in=batch)):
             devices_by_name[device.name] = device
 
     create_objects = {}
@@ -1780,6 +1826,7 @@ def bulk_orm_apply_interface(
                     emit_branch_object_changes([], [], [cable])
                 request_token = current_request.set(None)
                 try:
+                    tenant_scope.get().guard_delete(runner.sync, cable)
                     cable.delete()
                 finally:
                     current_request.reset(request_token)
@@ -2435,10 +2482,12 @@ def bulk_orm_apply_device(runner, rows: list[dict[str, Any]], *, preview=False):
     from extras.models import Tag
     from extras.models import TaggedItem
 
-    from ..exceptions import ForwardDependencySkipError
-    from ..exceptions import ForwardSearchError
+    from ..ports.exceptions import ForwardDependencySkipError
+    from ..ports.exceptions import ForwardSearchError
     from .sync_device import _scope_tags_enabled
+    from .sync_device import _VMWARE_TAG_SLUG
     from .sync_device import apply_dcim_device
+    from .sync_device import hold_vmware_host_row
     from .sync_device import record_device_identity_candidate
 
     # `name` is written too. An exact-name match never changes it, so this was
@@ -2575,6 +2624,28 @@ def bulk_orm_apply_device(runner, rows: list[dict[str, Any]], *, preview=False):
             _forward_lname__in=batch
         ):
             existing_by_folded_name[device.name.lower()].append(device)
+    # A VMware sync's ESXi host is never matched by the device sync: a row with its name
+    # is held, as the adapter holds it.
+    vmware_host_names = set()
+    for batch in _chunks(sorted({name.lower() for name in existing_device_names})):
+        vmware_host_names.update(
+            name.lower()
+            for name in Device.objects.annotate(_forward_lname=Lower("name"))
+            .filter(_forward_lname__in=batch, tags__slug=_VMWARE_TAG_SLUG)
+            .values_list("name", flat=True)
+        )
+
+    # One writer per field: on a node device the Kubernetes step placed (both of its
+    # owner tags), that step owns `role`, so the row's role is not written there, as the
+    # adapter does.
+    from dcim.models import DeviceRole
+
+    from ..ports.kubernetes_ownership import kubernetes_node_role_ids
+
+    kubernetes_role_ids = kubernetes_node_role_ids(existing_device_names)
+    kubernetes_roles = DeviceRole.objects.in_bulk(
+        set(kubernetes_role_ids.values()) - {None}
+    )
 
     # A device whose site was relabeled in Forward reports under the SAME name
     # at a DIFFERENT site than the one already stored. Matched on (name, site)
@@ -2588,7 +2659,7 @@ def bulk_orm_apply_device(runner, rows: list[dict[str, Any]], *, preview=False):
     # this sync has never bound to any name is "unbound" - eligible to move
     # only when it is the SINGLE other-site device sharing the row's name, so
     # a coincidental same-name device elsewhere is never guessed at.
-    from ..models import ForwardDeviceIdentity
+    from ..ports.models import ForwardDeviceIdentity
 
     # `runner.sync` is `_NullSync()` (drift_comparison.py) for the dependency
     # preview's structural "every model, no raising" check, or an unset
@@ -2682,12 +2753,20 @@ def bulk_orm_apply_device(runner, rows: list[dict[str, Any]], *, preview=False):
                 "dcim.device", "Bulk ORM device row missing `name`.", row
             )
             continue
+        if row["name"].lower() in vmware_host_names:
+            hold_vmware_host_row(runner, row)
+            runner.logger.increment_statistics("dcim.device", outcome="skipped")
+            continue
         site = sites_by_slug.get(row.get("site_slug")) or sites_by_name.get(
             row.get("site")
         )
         role = roles_by_slug.get(row.get("role_slug")) or roles_by_name.get(
             row.get("role")
         )
+        if row["name"].lower() in kubernetes_role_ids:
+            role = (
+                kubernetes_roles.get(kubernetes_role_ids[row["name"].lower()]) or role
+            )
         device_type = None
         manufacturer_keys = (
             row.get("manufacturer_slug"),
@@ -2784,6 +2863,7 @@ def bulk_orm_apply_device(runner, rows: list[dict[str, Any]], *, preview=False):
                     device = create_objects.get(create_key)
                     if device is None:
                         device = Device(**defaults)
+                        _take(runner, device)
                         device.full_clean(
                             validate_unique=False, validate_constraints=False
                         )
@@ -2793,6 +2873,7 @@ def bulk_orm_apply_device(runner, rows: list[dict[str, Any]], *, preview=False):
                     row_devices.append((row, device, outcome))
                     continue
             identity_devices[existing.pk] = existing
+            _take(runner, existing, preview=preview)
             changed_values = []
             for field, value in defaults.items():
                 if _device_field_differs(existing, field, value):
@@ -2938,7 +3019,7 @@ def bulk_orm_apply_device(runner, rows: list[dict[str, Any]], *, preview=False):
                     # device written here is never revalidated - and its
                     # interfaces keep an untagged VLAN from whatever site it
                     # had before. One query for the batch; see the helper.
-                    from .interface_vlan_audit import clear_cross_site_untagged_vlans
+                    from ..ports.writer_services import clear_cross_site_untagged_vlans
 
                     clear_cross_site_untagged_vlans(
                         runner, list(update_objects), using=using
@@ -3067,8 +3148,8 @@ def bulk_orm_apply_ipaddress(runner, rows: list[dict[str, Any]], *, preview=Fals
     from django.db import transaction
     from django.db.models import Q
 
-    from ..exceptions import ForwardDependencySkipError
-    from ..exceptions import ForwardSearchError
+    from ..ports.exceptions import ForwardDependencySkipError
+    from ..ports.exceptions import ForwardSearchError
     from .sync_ipam import primary_ip_holder_release_plan
     from .sync_ipam import record_unowned_primary_ip_holder_skip
 
@@ -3089,7 +3170,7 @@ def bulk_orm_apply_ipaddress(runner, rows: list[dict[str, Any]], *, preview=Fals
     }
     devices_by_name = {}
     for batch in _chunks(list(device_names)):
-        for device in Device.objects.filter(name__in=batch):
+        for device in _without_vmware_hosts(Device.objects.filter(name__in=batch)):
             devices_by_name[device.name] = device
     interfaces_by_key = _interfaces_by_device_and_name(
         interface_pairs, devices_by_name=devices_by_name
@@ -3229,6 +3310,7 @@ def bulk_orm_apply_ipaddress(runner, rows: list[dict[str, Any]], *, preview=Fals
                 status=row["status"],
                 role=role_for_new_address(runner, row["address"], vrf),
             )
+            _take(runner, ip)
             # Assign through the descriptor so the generic-FK fields_cache is
             # primed. Passing assigned_object_type/_id to the constructor leaves
             # it cold, and IPAddress.clean() then refetches the interface and its
@@ -3253,6 +3335,7 @@ def bulk_orm_apply_ipaddress(runner, rows: list[dict[str, Any]], *, preview=Fals
             runner.events_clearer.increment()
             continue
 
+        _take(runner, ip, preview=preview)
         changed_values = []
         if str(ip.address) != str(row["address"]):
             changed_values.append(("address", row["address"]))
@@ -3410,9 +3493,9 @@ def bulk_orm_apply_virtualchassis(runner, rows: list[dict[str, Any]]):
     from django.db import IntegrityError
     from django.db import transaction
 
-    from ..exceptions import ForwardDependencySkipError
-    from ..exceptions import ForwardSearchError
-    from ..exceptions import ForwardSyncDataError
+    from ..ports.exceptions import ForwardDependencySkipError
+    from ..ports.exceptions import ForwardSearchError
+    from ..ports.exceptions import ForwardSyncDataError
 
     usable_rows = []
     vc_names = set()
@@ -3463,7 +3546,7 @@ def bulk_orm_apply_virtualchassis(runner, rows: list[dict[str, Any]]):
             existing_vcs[vc.name] = vc
     existing_devices = {}
     for batch in _chunks(list(device_names)):
-        for device in Device.objects.filter(name__in=batch):
+        for device in _without_vmware_hosts(Device.objects.filter(name__in=batch)):
             existing_devices[device.name] = device
     create_vcs = []
     update_vcs = []

@@ -2,7 +2,7 @@ import json
 
 from django.core.management.base import BaseCommand
 
-from forward_netbox.models import ForwardNQEMap
+from forward_netbox.ports.models import ForwardNQEMap
 
 # Execution modes that resolve to a committed Forward query_id and are therefore
 # eligible for Forward nqe-diff execution on later runs. A raw inline `query`

@@ -18,9 +18,9 @@
 # because the bug this fixes is precisely the two disagreeing about how many
 # objects a set of rows means. A collapse applied to only one of them would be
 # the same defect wearing different clothes.
-from .sync_routing_impl import COLLAPSED_COMMENTS_KEY
-from .sync_routing_impl import ospf_interface_comments
-from .sync_routing_impl import ROUTING_INTERFACE_PREFIX_ALIASES
+from ..ports.routing_writer import ospf_interface_comments
+from .writer_shared_constants import COLLAPSED_COMMENTS_KEY
+from .writer_shared_constants import ROUTING_INTERFACE_PREFIX_ALIASES
 
 
 def _canonical_interface(name):
@@ -116,10 +116,6 @@ _COLLAPSERS = {
     "netbox_routing.ospfinterface": (_ospf_interface_key, _merge_ospf_interface_rows),
     "netbox_routing.ospfarea": (_ospf_area_key, _merge_ospf_area_rows),
 }
-
-
-def collapses_rows(model_string) -> bool:
-    return model_string in _COLLAPSERS
 
 
 def collapse_rows(model_string, rows):

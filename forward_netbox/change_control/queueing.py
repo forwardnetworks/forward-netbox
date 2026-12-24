@@ -5,6 +5,7 @@
 # say so. The job calls the same service functions the tests call inline.
 from django.utils import timezone
 
+from ..ports import job_dispatch
 from .choices import ForwardValidationTriggerChoices as Trigger
 from .validation import start_run
 from .validation import ValidationOutcome
@@ -12,15 +13,13 @@ from .validation import ValidationOutcome
 
 def enqueue_validation(change, user, trigger=Trigger.MANUAL, policy=None):
     """Create a pending run and queue its job."""
-    from ..jobs import ChangeValidationJob
-
     run, reason = start_run(change, user, trigger, policy)
     if run is None:
         return ValidationOutcome(False, reason)
     try:
-        ChangeValidationJob.enqueue(
-            instance=change,
-            user=user,
+        job_dispatch.get().enqueue_change_validation(
+            change,
+            user,
             name=f"validate change {change.pk}",
             run_id=run.pk,
         )
@@ -39,8 +38,7 @@ def enqueue_validation(change, user, trigger=Trigger.MANUAL, policy=None):
 
 def enqueue_verify(change, user):
     """Queue verification of a change, unless it cannot be verified at all."""
-    from ..jobs import ChangeVerifyJob
-    from .actions import _journal
+    from .journal import write_journal as _journal
     from .choices import ForwardChangeStateChoices as State
 
     if change.state not in (State.APPLIED, State.COLLECTED):
@@ -48,8 +46,8 @@ def enqueue_verify(change, user):
             False, "Only an applied or collected change can be verified."
         )
     try:
-        ChangeVerifyJob.enqueue(
-            instance=change, user=user, name=f"verify change {change.pk}"
+        job_dispatch.get().enqueue_change_verify(
+            change, user, name=f"verify change {change.pk}"
         )
     except Exception as exc:  # noqa: BLE001
         return ValidationOutcome(
@@ -66,7 +64,7 @@ def validate_on_submission(change, user):
     Best effort: a change that cannot be validated yet (no workspace, no
     snapshot) is staged all the same, and the journal says why nothing ran.
     """
-    from .actions import _journal
+    from .journal import write_journal as _journal
     from .validation import policies_for
 
     wanted = [p for p in policies_for(change) if p.run_on_submission]

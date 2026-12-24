@@ -20,7 +20,12 @@ def main():
     module_path = Path(forward_netbox.__file__).resolve()
     package_version = importlib.metadata.version("forward-netbox")
     branching_version = importlib.metadata.version("netboxlabs-netbox-branching")
-    netbox_version = load_release_data().full_version.split("-", 1)[0]
+    # Version and designation only: `full_version` also carries the image's build tag
+    # (netbox-docker sets `build: Docker-x.y.z`), which names the recipe, not NetBox.
+    release = load_release_data()
+    netbox_version = "-".join(
+        part for part in (release.version, release.designation) if part
+    )
 
     if (
         module_path.is_relative_to("/source")
@@ -33,10 +38,10 @@ def main():
         raise SystemExit(
             f"forward-netbox {package_version} != expected {args.expected_version}"
         )
-    if netbox_version != "4.7.4":
-        raise SystemExit(f"NetBox {netbox_version} != required 4.7.4")
-    if branching_version != "1.2.3":
-        raise SystemExit(f"netbox-branching {branching_version} != required 1.2.3")
+    if netbox_version != "4.8.0-beta1":
+        raise SystemExit(f"NetBox {netbox_version} != required 4.8.0-beta1")
+    if branching_version != "1.3.0b1":
+        raise SystemExit(f"netbox-branching {branching_version} != required 1.3.0b1")
 
     print(
         json.dumps(

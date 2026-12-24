@@ -1,0 +1,42 @@
+{% load helpers %}
+{% load i18n %}
+<div class="card">
+  <h5 class="card-header">{% trans "Scope" %}</h5>
+  <div class="card-body">
+    {% if scoped_devices %}
+      <ul class="list-unstyled">
+        {% for scoped in scoped_devices %}
+          <li>
+            {{ scoped.device|linkify }}
+            {% if scoped.forward_device_key %}
+              <code class="small">{{ scoped.forward_device_key }}</code>
+            {% else %}
+              <span class="badge text-bg-orange">{% trans "no Forward identity" %}</span>
+            {% endif %}
+            {% if perms.forward_netbox.change_forwardchange and not object.workspace_network_id %}
+              <form method="post" class="d-inline" action="{% url 'plugins:forward_netbox:forwardchange_devices_remove' pk=object.pk row_pk=scoped.pk %}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-link btn-sm text-danger p-0">{% trans "remove" %}</button>
+              </form>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-muted">{% trans "No devices in scope." %}</p>
+    {% endif %}
+    {% if perms.forward_netbox.change_forwardchange and not object.workspace_network_id %}
+      <form method="post" class="mb-2" action="{% url 'plugins:forward_netbox:forwardchange_devices_add' pk=object.pk %}">
+        {% csrf_token %}
+        <textarea name="names" rows="2" class="form-control mb-2" placeholder="{% trans 'Device names, one per line or comma separated' %}"></textarea>
+        <button type="submit" class="btn btn-outline-primary">{% trans "Add devices" %}</button>
+      </form>
+      {% if scoped_devices %}
+        <form method="post" action="{% url 'plugins:forward_netbox:forwardchange_devices_resolve' pk=object.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-outline-secondary">{% trans "Resolve Forward names" %}</button>
+        </form>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>

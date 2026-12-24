@@ -6,6 +6,7 @@ from dataclasses import field
 
 from ..choices import FORWARD_SUPPORTED_MODELS
 from ..choices import ForwardApplyEngineChoices
+from ..defaults import DEFAULT_MAX_CHANGES_PER_STAGING_ITEM  # noqa: F401 - re-exported
 from ..exceptions import ForwardQueryError
 from .density_learning import density_budget_policy
 from .density_learning import normalize_density_profile
@@ -15,7 +16,6 @@ from .sync_contracts import row_coalesce_field_is_complete
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_CHANGES_PER_STAGING_ITEM = 10000
 MODEL_CHANGE_DENSITY_PARAMETER = "_model_change_density"
 MODEL_CHANGE_DENSITY_PROFILE_PARAMETER = "_model_change_density_profile"
 DEFAULT_DENSITY_SAFETY_FACTOR = 0.7
@@ -44,9 +44,8 @@ DEFAULT_MODEL_CHANGE_DENSITY = {
     "netbox_routing.staticroute": 2.0,
     "netbox_peering_manager.peeringsession": 2.0,
     "ipam.fhrpgroup": 3.0,
-}
-DEFAULT_MODEL_DELETE_CHANGE_DENSITY = {
-    "dcim.device": 20.0,
+    # The interface, its MAC object, and up to three addresses.
+    "virtualization.vminterface": 3.0,
 }
 DELETE_LARGE_SHARD_WARNING_RATIO = 0.8
 DELETE_WAVE_WARNING_ROW_COUNT = 1000
@@ -110,6 +109,11 @@ APPLY_DEPENDENCY_MODEL_ORDER = (
     "netbox_cisco_aci.acifilterentry",
     "netbox_cisco_aci.acisubjectfilter",
     "netbox_cisco_aci.acistaticportbinding",
+    # VMware: the cluster before its virtual machines, a virtual machine before
+    # its interfaces (which also carry the interface's addresses).
+    "virtualization.cluster",
+    "virtualization.virtualmachine",
+    "virtualization.vminterface",
 )
 APPLY_DEPENDENCY_MODEL_RANK = {
     model_string: index
@@ -124,6 +128,8 @@ APPLY_PARENT_MODEL_DEPENDENCIES = {
         "dcim.devicetype",
     ),
     "dcim.virtualchassis": ("dcim.device",),
+    "virtualization.virtualmachine": ("virtualization.cluster",),
+    "virtualization.vminterface": ("virtualization.virtualmachine",),
     "extras.taggeditem": ("dcim.device",),
     "dcim.interface": ("dcim.device",),
     "dcim.module": ("dcim.device",),
@@ -187,6 +193,11 @@ APPLY_PARENT_MODEL_DEPENDENCIES = {
     ),
 }
 DELETE_DEPENDENCY_MODEL_ORDER = (
+    # VMware children before parents: an interface, then its virtual machine,
+    # then the cluster (which refuses its own delete while it holds a VM).
+    "virtualization.vminterface",
+    "virtualization.virtualmachine",
+    "virtualization.cluster",
     "netbox_dlm.vulnerability",
     "netbox_dlm.cve",
     "netbox_dlm.devicesoftware",
@@ -364,11 +375,7 @@ STRUCTURED_SHARD_FILTER_FIELDS = {
     **IPAM_SHARD_FILTER_FIELDS,
 }
 
-SHARD_FETCH_PARAMETER_MODE = "shard_keys"
 SHARD_FETCH_PARAMETER_KEYS = "forward_netbox_shard_keys"
-SHARD_FETCH_PARAMETER_MODE_NAME = "forward_netbox_shard_mode"
-SHARD_FETCH_PARAMETER_BUCKET = "forward_netbox_shard_bucket"
-SHARD_FETCH_PARAMETER_BUCKET_COUNT = "forward_netbox_shard_bucket_count"
 
 
 def _fallback_bucket_key_family(model_string):

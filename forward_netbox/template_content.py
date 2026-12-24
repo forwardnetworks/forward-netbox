@@ -13,13 +13,13 @@ class ForwardDeviceAnalysisPanel(PluginTemplateExtension):
 
     def right_page(self):
         device = self.context["object"]
-        from forward_netbox.models import ForwardDeviceAnalysis
+        from forward_netbox.ports.models import ForwardDeviceAnalysis
 
-        analysis = (
-            ForwardDeviceAnalysis.objects.filter(device=device)
-            .order_by("-last_updated")
-            .first()
-        )
+        user = getattr(self.context.get("request"), "user", None)
+        analyses = ForwardDeviceAnalysis.objects.all()
+        if user is not None:
+            analyses = analyses.restrict(user, "view")
+        analysis = analyses.filter(device=device).order_by("-last_updated").first()
         if analysis is None:
             return ""
         return self.render(
@@ -192,11 +192,11 @@ class ForwardDeviceOwnershipPanel(PluginTemplateExtension):
         from django.db.models import Q
         from django.urls import reverse
 
-        from forward_netbox.models import ForwardDeviceAbsence
-        from forward_netbox.models import ForwardDeviceIdentity
-        from forward_netbox.models import ForwardDeviceTagClaim
-        from forward_netbox.models import ForwardPreservedDeviceTagAssignment
-        from forward_netbox.models import ForwardVirtualParentClaim
+        from forward_netbox.ports.models import ForwardDeviceAbsence
+        from forward_netbox.ports.models import ForwardDeviceIdentity
+        from forward_netbox.ports.models import ForwardDeviceTagClaim
+        from forward_netbox.ports.models import ForwardPreservedDeviceTagAssignment
+        from forward_netbox.ports.models import ForwardVirtualParentClaim
         from forward_netbox.utilities.workload_state import describe_delete_blockers
         from forward_netbox.utilities.scope_reconciliation import BACKFILLED_TAG_SLUG
         from forward_netbox.utilities.scope_reconciliation import OUT_OF_SCOPE_TAG_SLUG
@@ -224,6 +224,24 @@ class ForwardDeviceOwnershipPanel(PluginTemplateExtension):
         ).count()
         if not identities and not claims and not parent_claims and not preserved:
             return ""
+
+        # Sync names, claims and the prune controls belong to the syncs this
+        # user may view; a device held only by other syncs gets no panel.
+        claimed_syncs = {row.sync_id for row in identities}
+        held_by_a_sync = bool(identities or claims or parent_claims)
+        visible = None
+        user = getattr(self.context.get("request"), "user", None)
+        if user is not None:
+            from forward_netbox.ports.models import ForwardSync
+
+            visible = set(
+                ForwardSync.objects.restrict(user, "view").values_list("pk", flat=True)
+            )
+            identities = [row for row in identities if row.sync_id in visible]
+            claims = [row for row in claims if row.sync_id in visible]
+            parent_claims = [row for row in parent_claims if row.sync_id in visible]
+            if held_by_a_sync and not (identities or claims or parent_claims):
+                return ""
 
         # Ordered, de-duplicated: a device claimed by two syncs names both, and
         # the first is the one the footer links to.
@@ -255,7 +273,13 @@ class ForwardDeviceOwnershipPanel(PluginTemplateExtension):
             if not label.startswith("forward_netbox.")
         ]
         claim_slugs = {claim.tag.slug for claim in claims}
-        prune = _uncovered_prune_offer(device, identities, foreign_blockers)
+        # The offer depends on every owner: two owning syncs offer nothing even
+        # when the user can see only one of them.
+        prune = _uncovered_prune_offer(
+            device,
+            identities if len(claimed_syncs) == 1 else [],
+            foreign_blockers,
+        )
         release_blockers = _release_foreign_blockers_offer(
             foreign_blockers, syncs[0]["sync_id"] if syncs else None
         )
@@ -279,7 +303,10 @@ class ForwardDeviceOwnershipPanel(PluginTemplateExtension):
                     "uncovered": UNCOVERED_TAG_SLUG in claim_slugs,
                     "out_of_scope": OUT_OF_SCOPE_TAG_SLUG in claim_slugs,
                     "backfilled": BACKFILLED_TAG_SLUG in claim_slugs,
-                    "absence": ForwardDeviceAbsence.objects.filter(device=device)
+                    "absence": ForwardDeviceAbsence.objects.filter(
+                        device=device,
+                        **({} if visible is None else {"sync_id__in": visible}),
+                    )
                     .order_by("-consecutive_absent_runs")
                     .first(),
                     "prune": prune,
@@ -318,8 +345,8 @@ class ForwardChangeBranchPanel(PluginTemplateExtension):
 
     def right_page(self):
         branch = self.context["object"]
-        from forward_netbox.change_control.branch_gate import merge_gate
-        from forward_netbox.models import ForwardChange
+        from forward_netbox.ports.change_workflow import merge_gate
+        from forward_netbox.ports.models import ForwardChange
 
         change = (
             ForwardChange.objects.restrict(self.context["request"].user, "view")

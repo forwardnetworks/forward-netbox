@@ -1,0 +1,30 @@
+/**
+ * @intent Forward VMware hosts
+ * @description ESXi hosts for the opt-in VMware sync. Forward reports an ESXi
+ * host as one device row per host and virtual switch; the plugin groups those
+ * rows into one NetBox device per host, at the site the device sync derives. Tested against a lab with a read-only probe, not a live
+ * vCenter.
+ */
+
+import "netbox_utilities";
+
+@query
+f(forward_netbox_shard_keys: List<String>, site_rules: List<{ kind: String, pattern: String, site: String, rank: Number }>) =
+foreach device in network.devices
+where device.platform.vendor == Vendor.VMWARE
+where device.platform.os == OS.ESXI
+where isEmpty(forward_netbox_shard_keys) || device.name in forward_netbox_shard_keys
+// The site the device sync derives for this row (forward_devices.nqe), site
+// rules included, so a host lands where its switch rows do.
+let site_name = deviceSiteNameRules(device, site_rules)
+select {
+  name: device.name,
+  vendor: "VMWARE",
+  os: "ESXI",
+  hostNames: (foreach hostName in device.system.hostNames select toString(hostName)),
+  site: site_name,
+  site_slug: slugify(site_name),
+  // Whether Forward collected this device completely in this snapshot; any
+  // other row makes the VMware result unmeasured, so nothing is removed.
+  collected: device.snapshotInfo.result == DeviceSnapshotResult.completed
+};

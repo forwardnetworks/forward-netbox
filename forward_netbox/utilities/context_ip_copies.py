@@ -14,8 +14,12 @@
 # their interface or device). A copy is a snapshot: it does not follow later
 # changes to the original's mask, status or VRF.
 import logging
+from ipaddress import ip_address
+from ipaddress import ip_interface
 
 from rq.timeouts import JobTimeoutException
+
+from ..ports.tenancy import tenant_scope
 
 logger = logging.getLogger("forward_netbox.context_ip_copies")
 
@@ -28,6 +32,22 @@ CONTEXT_COPY_TAG_DESCRIPTION = (
 )
 CONTEXT_COPY_ROLE = "anycast"
 CONTEXT_COPY_PARAMETER = "give_contexts_their_own_management_ip"
+
+
+def _host_ip(value):
+    """Return the bare host IP (no mask) for an address string, or None."""
+    if not value:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return ip_interface(text).ip
+    except ValueError:
+        try:
+            return ip_address(text)
+        except ValueError:
+            return None
 
 
 def context_copies_enabled(sync):
@@ -178,7 +198,10 @@ def _canonical_address(owner_pk, host):
 
     interface_type = ContentType.objects.get_for_model(Interface)
     found = []
-    for ip in exclude_context_copies(IPAddress.objects.filter(address__net_host=host)):
+    rules = tenant_scope.get()
+    for ip in exclude_context_copies(
+        rules.visible(rules.current(), IPAddress.objects.filter(address__net_host=host))
+    ):
         if ip.assigned_object_type_id != interface_type.pk:
             continue
         holder = ip.assigned_object
@@ -202,8 +225,6 @@ def apply_context_copies(
     get one. Never raises for one device: a device that cannot be given a copy
     keeps the reason it already had.
     """
-    from .primary_ip import _host_ip
-
     created, updated, primaries, outcomes = [], [], {}, {}
     for name, owner_pk in shared.items():
         device = devices.get(name)

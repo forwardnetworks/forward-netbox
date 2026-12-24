@@ -11,22 +11,28 @@ from django.core.management.base import CommandError
 from django.utils import timezone
 from django.utils.text import slugify
 
-from forward_netbox.exceptions import ForwardClientError
-from forward_netbox.models import ForwardSource
-from forward_netbox.models import ForwardSync
-from forward_netbox.utilities.forward_api import get_latest_processed_snapshot_id
-from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
-from forward_netbox.utilities.forward_api import run_nqe_query
+from forward_netbox.ports.exceptions import ForwardClientError
+from forward_netbox.ports.forward_api import get_latest_processed_snapshot_id
+from forward_netbox.ports.forward_api import LATEST_PROCESSED_SNAPSHOT
+from forward_netbox.ports.forward_api import run_nqe_query
+from forward_netbox.ports.models import ForwardSource
+from forward_netbox.ports.models import ForwardSync
 from forward_netbox.utilities.module_readiness import summarize_module_readiness
 from forward_netbox.utilities.query_registry import get_query_specs
 from forward_netbox.utilities.query_registry import get_seeded_builtin_query_spec
 from forward_netbox.utilities.query_registry import resolve_query_specs_for_client
+from forward_netbox.utilities.tenancy import find_by_name
 
 
 class Command(BaseCommand):
     help = "Report the branch-native module bay creation plan."
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--tenant",
+            default="",
+            help="Tenant name, when two tenants use the same source or sync name.",
+        )
         parser.add_argument(
             "--sync-name",
             default=os.getenv("FORWARD_MODULE_READINESS_SYNC_NAME", ""),
@@ -116,23 +122,17 @@ class Command(BaseCommand):
     def _resolve_sync_and_source(self, options):
         sync_name = str(options["sync_name"] or "").strip()
         if sync_name:
-            try:
-                sync = ForwardSync.objects.select_related("source").get(name=sync_name)
-            except ForwardSync.DoesNotExist as exc:
-                raise CommandError(
-                    f"Forward Sync `{sync_name}` was not found."
-                ) from exc
+            sync = find_by_name(ForwardSync, sync_name, options.get("tenant"))
+            if sync is None:
+                raise CommandError(f"Forward Sync `{sync_name}` was not found.")
             return sync, sync.source
 
         source_name = str(options["source_name"] or "").strip()
         if not source_name:
             raise CommandError("Set --sync-name or --source-name.")
-        try:
-            source = ForwardSource.objects.get(name=source_name)
-        except ForwardSource.DoesNotExist as exc:
-            raise CommandError(
-                f"Forward Source `{source_name}` was not found."
-            ) from exc
+        source = find_by_name(ForwardSource, source_name, options.get("tenant"))
+        if source is None:
+            raise CommandError(f"Forward Source `{source_name}` was not found.")
         return None, source
 
     def _resolve_snapshot_id(self, client, *, network_id, snapshot_selector):

@@ -16,7 +16,7 @@
 
 - **Support model:** Forward Labs reference integration — **not** an officially
   supported Forward Networks product.
-- **Requires:** NetBox `4.7.x`, `netbox-branching` `1.2.x`; Forward `26.6`
+- **Requires:** tested on NetBox `4.8.0-beta1` with `netbox-branching` `1.3.0b1` (a pre-release), and on NetBox `4.7.4` with `netbox-branching` `1.2.3`; Forward `26.6`
   baseline for async NQE (full matrix in
   [Release Compatibility](#release-compatibility)).
 - **Distribution:** PyPI + GitHub releases. `pip install forward-netbox` is the
@@ -71,13 +71,14 @@ See the
 
 ## Release Compatibility
 
-The `3.0.19` release requires NetBox `4.7.x` (tested on `4.7.4`) and `netbox-branching` `1.2.x` (tested on `1.2.3`). Expand for the published release history and release notes.
+The `26.12.0` release candidate is tested on NetBox `4.8.0-beta1` with `netbox-branching` `1.3.0b1` (a pre-release), and on NetBox `4.7.4` with `netbox-branching` `1.2.3`. Expand for the published release history and candidate notes.
 
 <details>
 <summary>Release compatibility history</summary>
 
 | Plugin Release | NetBox Version | Status |
 | --- | --- | --- |
+| `v26.12.0` | tested on NetBox `4.8.0-beta1` with `netbox-branching` `1.3.0b1` (a pre-release) and NetBox `4.7.4` with `netbox-branching` `1.2.3` | Release candidate; VMware hosts, clusters and virtual machines sync (recorded row shapes), Kubernetes pods are never written as NetBox devices (pod devices and pod-link interfaces are skipped; pod devices an earlier sync made are kept, not removed: list them with `/dcim/interfaces/?name=node_port` (every device listed is a pod) or, per container image, `/dcim/devices/?device_type=<image device type>` (a cluster-prefix search also lists nodes) and delete them by hand if wanted), opt-in Kubernetes nodes and clusters sync (run Publish Bundled Queries after upgrading), site-move fixes, complete-result fetches and VLAN range guards, NetBox 4.8 UI patterns (global search, list filters, bulk import of policies, no inline scripts; run `collectstatic` and `reindex forward_netbox` after upgrading). Tenant scoping of the sync: every source needs a tenant (run `forward_tenant_backfill`; with a second tenant, rows an operator had given another tenant are no longer seen by the sync; a device held for another tenant can be left with its other ports deleted); the REST field for the Forward base URL is `forward_url`; running a sync needs `run_forwardsync` (see the upgrade guide). NetBox 4.7.4 was verified only by a manual full test suite run, without the upgrade, package or UI checks; the automated release checks cover NetBox 4.8 only. |
 | `v3.0.19` | NetBox `4.7.x` supported, tested on `4.7.4`; needs netbox-branching `1.2.x`, tested on `1.2.3` | Current release; Site rules tag dropdown works in NetBox, Predict status on Forward 26.11, browser UAT release gate |
 | `v3.0.18` | NetBox `4.7.x` supported, tested on `4.7.4`; needs netbox-branching `1.2.x`, tested on `1.2.3` | Superseded by `v3.0.19`; WITHDRAWN, never use it (the tag dropdown did not load Forward tags; PyPI and GitHub releases removed); Site mapping rules as an editable table with Forward tag and NetBox site pickers |
 | `v3.0.17` | NetBox `4.7.x` supported, tested on `4.7.4`; needs netbox-branching `1.2.x`, tested on `1.2.3` | Superseded by `v3.0.18`; Site mapping rules: map Forward locations or tags to NetBox sites from the source settings; run Publish Bundled Queries after upgrading, before setting rules |

@@ -16,10 +16,10 @@ from urllib.parse import urlencode
 from netbox.plugins import get_plugin_config
 from rq.timeouts import JobTimeoutException
 
-from .forward_api import ForwardClient
-from .forward_api import get_network_maps
-from .forward_api import NETWORK_MAPS_ERROR
-from .forward_api import NETWORK_MAPS_OK
+from ..ports.forward_api import forward_client
+from ..ports.forward_api import get_network_maps
+from ..ports.forward_api import NETWORK_MAPS_ERROR
+from ..ports.forward_api import NETWORK_MAPS_OK
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ def _source_entry(source, site):
         "matches": [],
     }
     try:
-        client = ForwardClient(
+        client = forward_client(
             source, timeout=PANEL_TIMEOUT_SECONDS, retries=0, paced=False
         )
         result = get_network_maps(client, network_id)

@@ -6,9 +6,9 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from forward_netbox.models import ForwardIngestion
-from forward_netbox.models import ForwardSource
-from forward_netbox.models import ForwardSync
+from forward_netbox.ports.models import ForwardIngestion
+from forward_netbox.ports.models import ForwardSource
+from forward_netbox.ports.models import ForwardSync
 from forward_netbox.utilities.job_liveness import job_has_live_execution
 
 logger = logging.getLogger("forward_netbox.metrics")

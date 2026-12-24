@@ -1,0 +1,53 @@
+{% load helpers %}
+{% load i18n %}
+<div class="card">
+  <h5 class="card-header">{% trans "Evidence" %}</h5>
+  <div class="card-body">
+    <p class="text-muted small">
+      {% trans "This is what the verdict is computed from, and the only thing it is computed from." %}
+    </p>
+    {% if criterion_outcomes %}
+      <table class="table table-hover">
+        <thead>
+          <tr>
+            <th>{% trans "Criterion" %}</th>
+            <th>{% trans "Before" %}</th>
+            <th>{% trans "After" %}</th>
+            <th>{% trans "Result" %}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for outcome in criterion_outcomes %}
+            <tr>
+              <td>
+                {{ outcome.criterion.name }}
+                {% if not outcome.blocking %}
+                  <span class="badge text-bg-gray">{% trans "advisory" %}</span>
+                {% endif %}
+              </td>
+              <td>{% checkmark outcome.before_passed %}</td>
+              <td>{% checkmark outcome.after_passed %}</td>
+              <td>
+                {% if outcome.flip %}
+                  {% if outcome.blocks %}
+                    <span class="badge text-bg-red">{% trans "regression" %}</span>
+                  {% else %}
+                    <span class="badge text-bg-green">{{ outcome.flip }}</span>
+                  {% endif %}
+                {% else %}
+                  {# Never rendered as a pass. A criterion nobody #}
+                  {# evaluated is not a criterion that passed. #}
+                  <span class="badge text-bg-orange">{% trans "not measured" %}</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="text-muted mb-0">
+        {% trans "No criteria have been evaluated. A change with nothing asserted cannot be verified, only asserted to have happened." %}
+      </p>
+    {% endif %}
+  </div>
+</div>

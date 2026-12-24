@@ -1,0 +1,18 @@
+{% load i18n %}
+<div class="card">
+  <h5 class="card-header">{% trans "Scope" %}</h5>
+  <div class="card-body">
+    {# A policy with no scope applies to every change. Within a kind any #}
+    {# entry matches; across kinds every named kind must match. #}
+    {% for label, entries in scope %}
+      {% if entries %}
+        <p class="mb-1"><strong>{{ label }}:</strong>
+          {% for entry in entries %}{{ entry }}{% if not forloop.last %}, {% endif %}{% endfor %}
+        </p>
+      {% endif %}
+    {% endfor %}
+    <p class="text-muted small mb-0">
+      {% trans "Nothing listed means this policy applies to every change." %}
+    </p>
+  </div>
+</div>

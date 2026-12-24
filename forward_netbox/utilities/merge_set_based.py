@@ -24,6 +24,7 @@ from .version_series import series_matches
 from .validated_runtime import plugin_runtime_mismatch
 from .validated_runtime import VALIDATED_OPTIONAL_DISTRIBUTIONS
 from .validated_runtime import VALIDATED_PLUGIN_APPS
+from ..ports.tenancy import tenant_scope
 
 logger = logging.getLogger("forward_netbox.bulk_merge")
 
@@ -213,6 +214,8 @@ def set_based_merge_decision(*, sync, branch, model_string=SET_BASED_MAC_MODEL):
     parameters = dict(getattr(sync, "parameters", {}) or {})
     if not _enabled(parameters, "enable_set_based_merge"):
         return SetBasedMergeDecision(False, "disabled_by_default", {})
+    if not tenant_scope.get().fast_engines_allowed(sync):
+        return SetBasedMergeDecision(False, "tenant_scoped_lookups_required", {})
     if model_string not in SET_BASED_MERGE_ALLOWED_MODELS:
         return SetBasedMergeDecision(
             False,
@@ -1152,6 +1155,11 @@ def apply_set_based_mac_range(*, branch, collapsed_changes, request, decision):
                     cursor,
                     content_type_id=content_type.pk,
                     skip_last_updated=bool(get_config().CHANGELOG_SKIP_EMPTY_CHANGES),
+                )
+                tenant_scope.get().drop_foreign_mac_deletes(
+                    cursor,
+                    "fnb_merge_mac_delta",
+                    tenant_scope.get().ingestion_tenant_id(branch_id=branch.pk),
                 )
                 _apply_target_dml(
                     cursor,

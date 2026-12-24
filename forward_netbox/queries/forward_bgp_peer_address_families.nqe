@@ -7,6 +7,8 @@
  * templates), Arista EOS and IOS-XE. Neighbors that inherit policy through a peer group are not resolved.
  */
 
+import "netbox_utilities";
+
 nxVrfTwo = ```
 router bgp {asn:string}
   vrf {vrf:string}
@@ -171,6 +173,7 @@ let routemap_out_opt = max(foreach p in attached where p.kind == "route-map" && 
 let prefixlist_in_opt = max(foreach p in attached where p.kind == "prefix-list" && p.direction == "in" select p.policy)
 let prefixlist_out_opt = max(foreach p in attached where p.kind == "prefix-list" && p.direction == "out" select p.policy)
 select distinct {
+  kubernetes_pod: isKubernetesPod(device),
   device: device.name,
   vrf: if network_instance.name != "default" then network_instance.name else null : String,
   local_asn: local_asn,

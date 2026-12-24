@@ -8,6 +8,7 @@ from core.choices import JobStatusChoices
 from core.exceptions import JobFailed
 from core.exceptions import SyncError
 from core.models import Job
+from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError
 from django.db import transaction
 from django_pg_utils import advisory_lock
@@ -20,19 +21,22 @@ from rq.timeouts import JobTimeoutException
 from utilities.datetime import local_now
 from utilities.request import NetBoxFakeRequest
 
-from .choices import ForwardIngestionPhaseChoices
-from .choices import ForwardSyncStatusChoices
-from .exceptions import ForwardOwnershipDispatchError
-from .exceptions import ForwardPartialMergeError
-from .exceptions import ForwardSyncError
-from .models import ForwardIngestion
-from .models import ForwardIngestionIssue
-from .models import ForwardSync
-from .utilities.diagnostics import exception_type
-from .utilities.diagnostics import failure_classifier
-from .utilities.diagnostics import REDACTED_DIAGNOSTIC
-from .utilities.diagnostics import safe_operation_failure
+from .ports.choices import ForwardIngestionPhaseChoices
+from .ports.choices import ForwardSyncStatusChoices
+from .ports.diagnostics import exception_type
+from .ports.diagnostics import failure_classifier
+from .ports.diagnostics import REDACTED_DIAGNOSTIC
+from .ports.diagnostics import safe_operation_failure
+from .ports.exceptions import ForwardOwnershipDispatchError
+from .ports.exceptions import ForwardPartialMergeError
+from .ports.exceptions import ForwardSyncError
+from .ports.models import ForwardIngestion
+from .ports.models import ForwardIngestionIssue
+from .ports.models import ForwardSync
+from .ports.tenancy import tenancy
 from .utilities.job_queue import enqueue_forward_job
+from .utilities.job_queue import OBJECT_JOB_ACCESS
+from .utilities.job_queue import running_job
 from .utilities.json_safe import json_safe_value
 from .utilities.logging import SyncLogging
 from .utilities.post_sync import StalePostSyncSnapshotError
@@ -418,8 +422,8 @@ def _maybe_enqueue_vsys_parent_link(
     unless the sync explicitly opts out with ``auto_link_vsys_parents=False``.
     """
     snapshot_id = str(snapshot_id or "").strip()
-    from .models import ForwardOwnershipReconciliation
-    from .models import ForwardVirtualParentClaim
+    from .ports.models import ForwardOwnershipReconciliation
+    from .ports.models import ForwardVirtualParentClaim
 
     disabled = (sync.parameters or {}).get("auto_link_vsys_parents") is False
     has_parent_ownership = (
@@ -561,7 +565,7 @@ def _finish_completed_job_with_overlays(
 
 def _reconcile_completed_ingestion_catchup(sync, ingestion_id, *, current_job=None):
     """Attempt catch-up after a worker may have completed the last overlay."""
-    from .utilities.ingestion_merge import reconcile_catchup_if_ownership_complete
+    from .ports.merge_driving import reconcile_catchup_if_ownership_complete
 
     if ingestion_id is None:
         return {"checked": False, "reason": "missing_ingestion", "job_id": None}
@@ -650,14 +654,14 @@ def _batch_search_indexing(function):
     return wrapper
 
 
-@_batch_search_indexing
-def sync_forwardsync(job, *args, **kwargs):
+def _sync_forwardsync_work(job, *args, **kwargs):
     sync = ForwardSync.objects.get(pk=job.object_id)
     with advisory_lock(ADVISORY_LOCK_KEYS["job-schedules"]):
         if not start_job_once(job):
             return
 
     try:
+        tenancy.get().require_job_user(job)
         execution_performed = sync.sync(
             job=job,
             force_unchanged=bool(kwargs.get("force_unchanged")),
@@ -811,8 +815,8 @@ def _trim_validation_runs(sync):
     SET_NULL) would accumulate forever under a standing schedule. Configure
     with PLUGINS_CONFIG["forward_netbox"]["validation_run_retention"]
     (default 100; 0 disables trimming)."""
-    from .choices import forward_plugin_settings
-    from .models import ForwardValidationRun
+    from .ports.choices import forward_plugin_settings
+    from .ports.models import ForwardValidationRun
 
     keep = int(forward_plugin_settings().get("validation_run_retention", 100) or 0)
     if keep <= 0:
@@ -921,6 +925,26 @@ def _recover_stuck_sync_work(job):
     job.save(update_fields=["data"])
 
 
+def _asking_user(job):
+    """The user whose object permissions bound a delete job.
+
+    A job whose user was deleted while it waited has no permissions left to act
+    with, so it deletes nothing.
+    """
+    user = getattr(job, "user", None)
+    if user is None and isinstance(job, Job):
+        raise PermissionDenied(
+            "The user who queued this job no longer exists; nothing was deleted."
+        )
+    return user
+
+
+def _permission_refusals(result):
+    """The devices the job's user may not delete, when there are any."""
+    count = result.get("permission_refused_device_count")
+    return {"permission_refused_device_count": count} if count else {}
+
+
 def _prune_uncovered_devices_work(
     job, *, include_quarantined=False, restrict_to_device_pks=None
 ):
@@ -949,6 +973,7 @@ def _prune_uncovered_devices_work(
             report=report,
             include_quarantined=include_quarantined,
             restrict_to_device_pks=restrict_to_device_pks,
+            user=_asking_user(job),
         )
         job.data = {
             "pruned_device_count": result.get("pruned_device_count", 0),
@@ -977,6 +1002,7 @@ def _prune_uncovered_devices_work(
             ),
             "quarantine_required_runs": result.get("quarantine_required_runs"),
             "quarantine_required_hours": result.get("quarantine_required_hours"),
+            **_permission_refusals(result),
         }
         job.save(update_fields=["data"])
     except ScopeCensusUnavailableError as exc:
@@ -1097,7 +1123,7 @@ def _merge_site_relabel_duplicates_work(job):
 
     sync = ForwardSync.objects.get(pk=job.object_id)
     try:
-        result = merge_site_relabel_duplicates(sync)
+        result = merge_site_relabel_duplicates(sync, user=_asking_user(job))
         job.data = {
             "merged_count": result["merged_count"],
             "merged_pairs": result["merged_pairs"],
@@ -1223,6 +1249,131 @@ def _remove_stale_device_rows_work(
         }
         job.save(update_fields=["data"])
         raise
+
+
+def _site_move_preview_work(job):
+    """List the VLANs a site move left that may be removed, and why others stay.
+
+    Asks Forward for its complete VLAN result and
+    reads main, never the branch the person had selected. Stores ids, numbers, site
+    ids and reasons, no names; the page shows the newest completed one.
+    """
+    from netbox_branching.utilities import deactivate_branch
+
+    from .utilities import site_move_leftovers
+    from .utilities.scope_ipam_audit import site_move_audit
+    from .utilities.scope_reconciliation import site_move_scope_report
+
+    with deactivate_branch():
+        sync = ForwardSync.objects.get(pk=job.object_id)
+        try:
+            job.data = site_move_leftovers.preview_for_job(
+                sync,
+                user=job.user,
+                audit=site_move_audit(),
+                scope_report=site_move_scope_report(sync),
+            )
+            job.save(update_fields=["data"])
+        except site_move_leftovers.RemovalRefused as exc:
+            job.data = {"refused": exc.reason, "error_type": exception_type(exc)}
+            job.save(update_fields=["data"])
+            raise
+        except Exception as exc:
+            job.data = {
+                "error": safe_operation_failure("Site-move VLAN preview", exc),
+                "error_type": exception_type(exc),
+            }
+            job.save(update_fields=["data"])
+            raise
+
+
+# How often the site-move removal saves what it has deleted so far to its job record,
+# in VLANs. Under the worker's job timeout (`effective_forward_job_timeout`, at least
+# 7,200 s) a removal that stops keeps its record: saved every this many VLANs while
+# it runs, and in full when the timeout interrupts it.
+SITE_MOVE_PROGRESS_EVERY = 25
+
+
+def _site_move_removal_record(result, preview_job_pk, **extra):
+    return {
+        "deleted": list(result.get("deleted") or []),
+        "kept": list(result.get("kept") or []),
+        "preview_job": preview_job_pk,
+        **extra,
+    }
+
+
+def _site_move_remove_vlans_work(job, *, preview_job_pk=None):
+    """Delete the VLANs a named, reviewed preview listed, each tested again.
+
+    Operator-initiated only: never a sync run,
+    never a schedule. Refused, deleting nothing, without a completed preview of this
+    sync or when a run finished merging after it, and while a sync run or merge of
+    this sync is queued or running (asked again before each VLAN). Every delete is
+    change-logged under the job's user, within that user's object permissions, in
+    main. What it has deleted is saved to the job as it goes; when the worker's job
+    timeout stops it, the job keeps that list and says it stopped.
+    """
+    from django.utils import timezone
+    from netbox_branching.utilities import deactivate_branch
+    from rq.timeouts import JobTimeoutException
+
+    from .utilities import site_move_leftovers
+    from .utilities.scope_ipam_audit import site_move_audit
+    from .utilities.scope_reconciliation import site_move_scope_report
+    from .utilities.sync_facade import sync_write_active
+    from .utilities.sync_facade import sync_wrote_since
+
+    so_far = {"result": None, "count": 0}
+    # What the removal reads (the Forward result, the stored report's sites) is
+    # read from here on; a sync that writes after this makes it stale.
+    started = timezone.now()
+
+    def progress(result):
+        so_far["result"] = result
+        so_far["count"] += 1
+        if so_far["count"] % SITE_MOVE_PROGRESS_EVERY == 0:
+            job.data = _site_move_removal_record(
+                result, preview_job_pk, in_progress=True
+            )
+            job.save(update_fields=["data"])
+
+    with deactivate_branch():
+        sync = ForwardSync.objects.get(pk=job.object_id)
+        try:
+            job.data = site_move_leftovers.removal_for_job(
+                sync,
+                user=job.user,
+                audit=site_move_audit(),
+                scope_report=site_move_scope_report(sync),
+                preview_job_pk=preview_job_pk,
+                busy=lambda: sync_write_active(sync),
+                wrote_since=lambda: sync_wrote_since(sync, started),
+                request_id=job.job_id,
+                progress=progress,
+            )
+            job.save(update_fields=["data"])
+        except JobTimeoutException as exc:
+            job.data = _site_move_removal_record(
+                so_far["result"] or {},
+                preview_job_pk,
+                in_progress=False,
+                stopped="job_timeout",
+                error_type=exception_type(exc),
+            )
+            job.save(update_fields=["data"])
+            raise
+        except site_move_leftovers.RemovalRefused as exc:
+            job.data = {"refused": exc.reason, "error_type": exception_type(exc)}
+            job.save(update_fields=["data"])
+            raise
+        except Exception as exc:
+            job.data = {
+                "error": safe_operation_failure("Site-move VLAN removal", exc),
+                "error_type": exception_type(exc),
+            }
+            job.save(update_fields=["data"])
+            raise
 
 
 def _preview_platform_restore_work(job):
@@ -1370,13 +1521,20 @@ def _prune_forward_orphans_work(job, *, include_quarantined=False):
             sync,
             report=report,
             include_quarantined=include_quarantined,
+            user=_asking_user(job),
         )
-        site_result = prune_orphan_sites(sync, report=report)
+        site_result = prune_orphan_sites(sync, report=report, user=_asking_user(job))
         job.data = {
             "pruned_device_count": device_result.get("pruned_device_count", 0),
             "pruned_object_count": device_result.get("pruned_object_count", 0),
             "out_of_scope_sample": device_result.get("out_of_scope_sample", []),
             "pruned_site_count": site_result.get("pruned_site_count", 0),
+            # Present only when no site was looked at, with why.
+            **(
+                {"site_prune_refused": site_result["site_prune_refused"]}
+                if site_result.get("site_prune_refused")
+                else {}
+            ),
             "ownership_blocked_device_count": device_result.get(
                 "ownership_blocked_device_count", 0
             ),
@@ -1390,6 +1548,7 @@ def _prune_forward_orphans_work(job, *, include_quarantined=False):
             ),
             "quarantine_required_runs": device_result.get("quarantine_required_runs"),
             "quarantine_required_hours": device_result.get("quarantine_required_hours"),
+            **_permission_refusals(device_result),
         }
         job.save(update_fields=["data"])
     except ScopeShrinkGuardError as exc:
@@ -1705,7 +1864,7 @@ def _reconcile_forward_device_scope_tags_work(job, *args, **kwargs):
     except StalePostSyncSnapshotError:
         _complete_stale_post_sync_overlay(job, sync, **kwargs)
     except Exception as exc:
-        from .models import ForwardOwnershipReconciliation
+        from .ports.models import ForwardOwnershipReconciliation
 
         _mark_overlay_ownership_failed(
             sync,
@@ -1723,7 +1882,7 @@ def _reconcile_forward_device_scope_tags_work(job, *args, **kwargs):
             "error_type": exception_type(exc),
         }
         if type(exc).__name__ == "OwnershipConflictError":
-            from .utilities.diagnostics import ownership_conflict_reason
+            from .ports.diagnostics import ownership_conflict_reason
 
             overlay_error["conflict_reason"] = ownership_conflict_reason(exc)
         job.data = _overlay_job_data(overlay_error, kwargs)
@@ -1768,7 +1927,7 @@ def _link_forward_vsys_parents_work(job, *args, **kwargs):
     except StalePostSyncSnapshotError:
         _complete_stale_post_sync_overlay(job, sync, **kwargs)
     except Exception as exc:
-        from .models import ForwardOwnershipReconciliation
+        from .ports.models import ForwardOwnershipReconciliation
 
         _mark_overlay_ownership_failed(
             sync,
@@ -1848,12 +2007,14 @@ def _prune_stale_hardware_notices_work(job):
 def _tag_delete_eligible_ipam_work(job):
     """Run tag-only delete-eligibility reconciliation for a sync job."""
     from .utilities.logging import SyncLogging
+    from .utilities.scope_ipam_audit import delete_eligible_remediation
     from .utilities.scope_ipam_audit import tag_delete_eligible_ipam
 
     sync = ForwardSync.objects.get(pk=job.object_id)
     try:
         client = sync.source.get_client()
-        job.data = tag_delete_eligible_ipam(sync, client, SyncLogging())
+        result = tag_delete_eligible_ipam(sync, client, SyncLogging())
+        job.data = {**result, "remediation": delete_eligible_remediation(result)}
         job.save(update_fields=["data"])
     except Exception as exc:
         # Record the failure on the job so it is visible in the UI (the Data
@@ -1875,11 +2036,15 @@ def _tag_delete_eligible_ipam_work(job):
 
 def _tag_bgp_neighbour_ips_work(job):
     """Tag the addresses a BGP peer needs, change-logged to the invoking user."""
+    from .utilities import tenant_scope
     from .utilities.bgp_neighbour_ips import tag_bgp_neighbour_ips
 
     sync = ForwardSync.objects.get(pk=job.object_id)
     try:
-        result = tag_bgp_neighbour_ips(user=_resolve_request_user(sync=sync, job=job))
+        with tenant_scope.active(sync):
+            result = tag_bgp_neighbour_ips(
+                user=_resolve_request_user(sync=sync, job=job)
+            )
         job.data = {"available": result is not None, **(result or {})}
         job.save(update_fields=["data"])
     except Exception as exc:
@@ -1895,7 +2060,7 @@ def _tag_bgp_neighbour_ips_work(job):
 
 def _dependency_preview_work(job):
     """Run a dependency preview for a JobRunner-managed sync job."""
-    from .views import _dependency_dry_run_payload
+    from .utilities.dependency_preview import _dependency_dry_run_payload
 
     sync = ForwardSync.objects.get(pk=job.object_id)
     client = None
@@ -1909,8 +2074,8 @@ def _dependency_preview_work(job):
         import traceback as _traceback
 
         from .utilities.api_usage import record_forward_api_usage
-        from .utilities.diagnostics import plugin_raise_site
-        from .utilities.diagnostics import with_raise_site
+        from .ports.diagnostics import plugin_raise_site
+        from .ports.diagnostics import with_raise_site
 
         # Record the failure on the job so it is visible in the UI (the Data
         # panel) instead of an empty Error field with null data.
@@ -2068,8 +2233,7 @@ def _complete_recovered_sync_producers(sync, producer_job_pks):
         _reconcile_sync_run_schedules(sync, producer, adhoc=True)
 
 
-@_batch_search_indexing
-def merge_forwardingestion(
+def _merge_forwardingestion_work(
     job,
     remove_branch=True,
     recovery_sync_job_pks=None,
@@ -2097,7 +2261,7 @@ def merge_forwardingestion(
         if ingestion.merge_applied_at is not None:
             sync = ingestion.sync
             sync.logger = SyncLogging(job=job.pk)
-            from .utilities.ingestion_merge import resume_post_merge_bookkeeping
+            from .ports.merge_driving import resume_post_merge_bookkeeping
 
             if not resume_post_merge_bookkeeping(
                 ingestion,
@@ -2310,6 +2474,47 @@ def merge_forwardingestion(
             exception_type(exc),
         )
         return
+
+
+class _SelfManagedJob(JobRunner):
+    """A runner whose ``run`` owns the whole job lifecycle.
+
+    Sync and merge choose their own terminal status, keep the run's log, and
+    restore schedules, so ``JobRunner.handle``'s termination and rescheduling
+    must not run around them.
+    """
+
+    @classmethod
+    def handle(cls, job, *args, **kwargs):
+        with running_job(job):
+            cls(job).run(*args, **kwargs)
+
+
+class ForwardSyncJob(_SelfManagedJob):
+    class Meta:
+        name = "sync"
+
+    def run(self, *args, **kwargs):
+        _sync_forwardsync_work(self.job, *args, **kwargs)
+
+
+class ForwardMergeJob(_SelfManagedJob):
+    class Meta:
+        name = "merge"
+
+    def run(self, *args, **kwargs):
+        _merge_forwardingestion_work(self.job, *args, **kwargs)
+
+
+# Jobs already queued or scheduled name these two functions, so they stay the entry points.
+@_batch_search_indexing
+def sync_forwardsync(job, *args, **kwargs):
+    ForwardSyncJob.handle(job, *args, **kwargs)
+
+
+@_batch_search_indexing
+def merge_forwardingestion(job, *args, **kwargs):
+    ForwardMergeJob.handle(job, *args, **kwargs)
 
 
 def _claim_ingestion_merge_job(ingestion, job):
@@ -2556,7 +2761,12 @@ class ForwardJobRunner(JobRunner):
             from .utilities.search_batching import batched_search_indexing
             from .utilities.search_batching import job_query_cache
 
-            with job_query_cache(), batched_search_indexing():
+            with job_query_cache(), batched_search_indexing(), running_job(job):
+                if isinstance(job.object, ForwardSync):
+                    # A job with no user runs as the sync's owner, as before.
+                    if job.user is not None:
+                        tenancy.get().require_job_user(job)
+                    tenancy.get().require_source_tenant(job.object.source)
                 cls(job).run(*args, **kwargs)
         except JobFailed:
             logger.warning("Job %s failed", job)
@@ -2668,10 +2878,11 @@ class ChangeValidationJob(JobRunner):
 
     class Meta:
         name = "validate change"
+        access = OBJECT_JOB_ACCESS
 
     def run(self, *args, run_id=None, **kwargs):
         from .change_control.validation import execute_run
-        from .models import ForwardChangeValidationRun
+        from .ports.models import ForwardChangeValidationRun
 
         run = ForwardChangeValidationRun.objects.select_related("change").get(pk=run_id)
         execute_run(run)
@@ -2682,10 +2893,11 @@ class ChangeVerifyJob(JobRunner):
 
     class Meta:
         name = "verify change"
+        access = OBJECT_JOB_ACCESS
 
     def run(self, *args, **kwargs):
         from .change_control.runner import verify_change
-        from .models import ForwardChange
+        from .ports.models import ForwardChange
 
         from .change_control.actions import _journal
 
@@ -2855,6 +3067,34 @@ class RemoveStaleDeviceRowsJob(ForwardJobRunner):
                 kwargs["include_older_than_change_log"]
             )
         _remove_stale_device_rows_work(self.job, **extra)
+
+
+class SiteMovePreviewJob(ForwardJobRunner):
+    """Lists the VLANs a site move left that may be removed."""
+
+    class Meta:
+        # Byte-identical to BUTTON_JOB_SPECS["site_move_preview"][1], and to
+        # site_move_leftovers.PREVIEW_JOB_SUFFIX, which finds it.
+        name = "site move VLAN preview"
+
+    def run(self, *args, **kwargs):
+        _site_move_preview_work(self.job)
+
+
+class SiteMoveRemoveVlansJob(ForwardJobRunner):
+    """Removes the VLANs a named, reviewed site-move preview listed."""
+
+    class Meta:
+        # Byte-identical to BUTTON_JOB_SPECS["site_move_remove_vlans"][1].
+        name = "site move VLAN removal"
+
+    def run(self, *args, **kwargs):
+        # Forwarded only when the caller named a preview; without one the work
+        # function refuses, so nothing is deleted on a bare button press.
+        extra = {}
+        if kwargs.get("preview_job_pk"):
+            extra["preview_job_pk"] = int(kwargs["preview_job_pk"])
+        _site_move_remove_vlans_work(self.job, **extra)
 
 
 class PreviewPlatformRestoreJob(ForwardJobRunner):
@@ -3042,3 +3282,43 @@ class AuditFastBaselinePreflightJob(ForwardJobRunner):
 
     def run(self, *args, **kwargs):
         _audit_fast_baseline_preflight_work(self.job)
+
+
+class _JobDispatch:
+    """What the use cases reach through the job-dispatch port.
+
+    Each method looks the job function up in this module when it is called, so a test that
+    replaces one of them here changes what the use cases run.
+    """
+
+    def enqueue_change_validation(self, change, user, *, name, run_id):
+        return ChangeValidationJob.enqueue(
+            instance=change, user=user, name=name, run_id=run_id
+        )
+
+    def enqueue_change_verify(self, change, user, *, name):
+        return ChangeVerifyJob.enqueue(instance=change, user=user, name=name)
+
+    def complete_recovered_sync_producers(self, sync, producer_job_pks):
+        return _complete_recovered_sync_producers(sync, producer_job_pks)
+
+    def enqueue_post_sync_overlays(self, sync, **kwargs):
+        return _enqueue_post_sync_overlays(sync, **kwargs)
+
+    def terminate_job_once(self, job, **kwargs):
+        return terminate_job_once(job, **kwargs)
+
+    def validation_job_class(self):
+        return ValidationJob
+
+    def dependency_preview_job_class(self):
+        return DependencyPreviewJob
+
+    def merge_ingestion_job(self):
+        return merge_forwardingestion
+
+    def sync_has_active_job(self, sync, name, *, exclude_job_id=None):
+        return _sync_has_active_job(sync, name, exclude_job_id=exclude_job_id)
+
+
+JOB_DISPATCH = _JobDispatch()

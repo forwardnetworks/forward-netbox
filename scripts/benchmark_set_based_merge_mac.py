@@ -41,6 +41,7 @@ from netbox_branching.models import Branch  # noqa: E402
 from netbox_branching.models import ChangeDiff  # noqa: E402
 from netbox_branching.utilities import activate_branch  # noqa: E402
 
+from tenancy.models import Tenant  # noqa: E402
 from forward_netbox.models import ForwardIngestion  # noqa: E402
 from forward_netbox.models import ForwardSource  # noqa: E402
 from forward_netbox.models import ForwardSync  # noqa: E402
@@ -200,6 +201,9 @@ def create_fixture(*, engine, round_number, total, namespace_offset):
         batch_size=1000,
     )
     source = ForwardSource.objects.create(
+        tenant=Tenant.objects.get_or_create(
+            slug="forward-fixture", defaults={"name": "Forward fixture"}
+        )[0],
         name=f"{suffix}-source",
         type="saas",
         url="https://fwd.app",

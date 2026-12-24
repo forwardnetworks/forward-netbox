@@ -33,6 +33,7 @@ foreach row in (
     let manufacturer_name = canonicalManufacturerName(device.platform.vendor)
     let manufacturer_slug = slugify(manufacturer_name)
     select {
+      kubernetes_pod: isKubernetesPod(device),
       name: device.name,
       manufacturer: manufacturer_name,
       device_type: model,
@@ -161,6 +162,7 @@ foreach row in (
     let ep_role = if isConsoleServer then "Console Server" else "SNMP Endpoint"
     let ep_site = siteNameForRules(site_rules, endpoint.tagNames, if isPresent(endpoint.locationName) then endpoint.locationName else "")
     select {
+      kubernetes_pod: false,
       name: endpoint.name,
       manufacturer: ep_manuf,
       device_type: ep_model,

@@ -1,0 +1,15 @@
+{% load i18n %}
+<div class="card">
+  <h5 class="card-header">{% trans "Enabled Models" %}</h5>
+  <div class="card-body">
+    {% if enabled_models %}
+      <ul class="list-group list-group-flush">
+        {% for model_string in enabled_models %}
+          <li class="list-group-item ps-0">{{ model_string }}</li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <span class="text-muted">{% trans "No models selected" %}</span>
+    {% endif %}
+  </div>
+</div>

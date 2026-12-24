@@ -6,18 +6,19 @@ from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 from django.db.models import F
 
-from forward_netbox.choices import ForwardSourceStatusChoices
-from forward_netbox.models import ForwardNQEMap
-from forward_netbox.models import ForwardSource
+from forward_netbox.ports.choices import ForwardSourceStatusChoices
+from forward_netbox.ports.models import ForwardNQEMap
+from forward_netbox.ports.models import ForwardSource
+from forward_netbox.ports.validation_org_query import (
+    build_validation_org_query_source,
+)
 from forward_netbox.utilities.query_binding import (
     builtin_query_repository_sync_summary,
 )
 from forward_netbox.utilities.query_binding import (
     publish_builtin_nqe_map_queries,
 )
-from forward_netbox.utilities.validation_org_query import (
-    build_validation_org_query_source,
-)
+from forward_netbox.utilities.tenancy import find_by_name
 
 
 class Command(BaseCommand):
@@ -27,6 +28,11 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--tenant",
+            default="",
+            help="Tenant name, when two tenants use the same source or sync name.",
+        )
         parser.add_argument(
             "--source-name",
             default=os.getenv("FORWARD_VALIDATION_SOURCE_NAME", ""),
@@ -178,7 +184,9 @@ class Command(BaseCommand):
         source_name = (options.get("source_name") or "").strip()
         existing_source = None
         if source_name:
-            existing_source = ForwardSource.objects.filter(name=source_name).first()
+            existing_source = find_by_name(
+                ForwardSource, source_name, options.get("tenant")
+            )
         if existing_source is not None:
             if not self._source_is_configured(existing_source):
                 raise CommandError(
@@ -217,6 +225,11 @@ class Command(BaseCommand):
 
         return build_validation_org_query_source(
             source_name=source_name or "validation-source",
+            existing_source=find_by_name(
+                ForwardSource,
+                source_name or "validation-source",
+                options.get("tenant"),
+            ),
             url=(options.get("url") or "").strip() or "https://fwd.app",
             username=username,
             password=password,

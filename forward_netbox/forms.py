@@ -1,15 +1,22 @@
 from core.choices import JobIntervalChoices
+from dcim.models import Device
 from django import forms
 from django.contrib.contenttypes.models import ContentType
 from django.utils.translation import gettext_lazy as _
 from netbox.forms import NetBoxModelBulkEditForm
 from netbox.forms import NetBoxModelForm
+from netbox.forms import PrimaryModelImportForm
+from tenancy.models import Tenant
 from utilities.datetime import local_now
 from utilities.forms import add_blank_choice
 from utilities.forms import ConfirmationForm
+from utilities.forms import CSVModelForm
 from utilities.forms import FilterForm
 from utilities.forms import get_field_value
 from utilities.forms.fields import CommentField
+from utilities.forms.fields import CSVChoiceField
+from utilities.forms.fields import DynamicModelChoiceField
+from utilities.forms.fields import DynamicModelMultipleChoiceField
 from utilities.forms.rendering import FieldSet
 from utilities.forms.widgets import APISelect
 from utilities.forms.widgets import APISelectMultiple
@@ -17,50 +24,66 @@ from utilities.forms.widgets import DateTimePicker
 from utilities.forms.widgets import HTMXSelect
 from utilities.forms.widgets import NumberWithOptions
 
-from .choices import forward_configured_models
-from .choices import FORWARD_OPTIONAL_MODELS
-from .choices import ForwardDiffFallbackModeChoices
-from .choices import ForwardIngestionPhaseChoices
-from .choices import ForwardSourceDeploymentChoices
-from .choices import ForwardSourceStatusChoices
-from .choices import ForwardSyncStatusChoices
-from .exceptions import ForwardConnectivityError
-from .exceptions import ForwardSyncError
-from .models import ForwardChange
-from .models import ForwardChangeApprovalRule
-from .models import ForwardChangeCriterion
-from .models import ForwardChangePolicy
-from .models import ForwardChangePolicyRule
-from .models import ForwardChangeValidationPolicy
-from .models import ForwardChangeValidationRule
-from .models import ForwardDriftPolicy
-from .models import ForwardIngestionIssue
-from .models import ForwardNQEMap
-from .models import ForwardSource
-from .models import ForwardSync
-from .utilities.config_backup_path import DEFAULT_CONFIG_BACKUP_PATH_PREFIX
-from .utilities.config_backup_path import normalize_config_backup_path_prefix
-from .utilities.forward_api import DEFAULT_FORWARD_API_REQUESTS_PER_MINUTE
-from .utilities.forward_api import DEFAULT_FORWARD_API_TIMEOUT_SECONDS
-from .utilities.forward_api import DEFAULT_FORWARD_SAAS_API_REQUESTS_PER_MINUTE
-from .utilities.forward_api import DEFAULT_NQE_ASYNC_MAX_POLLS
-from .utilities.forward_api import DEFAULT_NQE_ASYNC_POLL_INTERVAL_SECONDS
-from .utilities.forward_api import DEFAULT_NQE_FETCH_ALL_MAX_PAGES
-from .utilities.forward_api import DEFAULT_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
-from .utilities.forward_api import DEFAULT_NQE_PAGE_SIZE
-from .utilities.forward_api import DEFAULT_QUERY_DIAGNOSTICS_ENABLED
-from .utilities.forward_api import DEFAULT_QUERY_FETCH_CONCURRENCY
-from .utilities.forward_api import FORWARD_SAAS_API_HARD_BLOCK_REQUESTS_PER_MINUTE
-from .utilities.forward_api import get_snapshots
-from .utilities.forward_api import LATEST_COLLECTED_SNAPSHOT
-from .utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
-from .utilities.forward_api import MAX_FORWARD_API_REQUESTS_PER_MINUTE
-from .utilities.forward_api import MAX_NQE_ASYNC_MAX_POLLS
-from .utilities.forward_api import MAX_NQE_ASYNC_POLL_INTERVAL_SECONDS
-from .utilities.forward_api import MAX_NQE_FETCH_ALL_MAX_PAGES
-from .utilities.forward_api import MAX_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
-from .utilities.forward_api import MAX_NQE_PAGE_SIZE
-from .utilities.forward_api import MAX_QUERY_FETCH_CONCURRENCY
+from .ports.change_control_choices import ForwardChangeStateChoices
+from .ports.change_control_choices import ForwardChangeVerdictChoices
+from .ports.change_control_choices import ForwardValidationRunStatusChoices
+from .ports.change_control_choices import ForwardValidationTriggerChoices
+from .ports.choices import forward_configured_models
+from .ports.choices import FORWARD_OPTIONAL_MODELS
+from .ports.choices import ForwardDiffFallbackModeChoices
+from .ports.choices import ForwardDriftPolicyBaselineChoices
+from .ports.choices import ForwardIngestionPhaseChoices
+from .ports.choices import ForwardSourceDeploymentChoices
+from .ports.choices import ForwardSourceStatusChoices
+from .ports.choices import ForwardSyncStatusChoices
+from .ports.choices import ForwardValidationStatusChoices
+from .ports.defaults import DEFAULT_FORWARD_API_REQUESTS_PER_MINUTE
+from .ports.defaults import DEFAULT_FORWARD_API_TIMEOUT_SECONDS
+from .ports.defaults import DEFAULT_FORWARD_SAAS_API_REQUESTS_PER_MINUTE
+from .ports.defaults import DEFAULT_NQE_ASYNC_MAX_POLLS
+from .ports.defaults import DEFAULT_NQE_ASYNC_POLL_INTERVAL_SECONDS
+from .ports.defaults import DEFAULT_NQE_FETCH_ALL_MAX_PAGES
+from .ports.defaults import DEFAULT_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
+from .ports.defaults import DEFAULT_NQE_PAGE_SIZE
+from .ports.defaults import DEFAULT_QUERY_DIAGNOSTICS_ENABLED
+from .ports.defaults import DEFAULT_QUERY_FETCH_CONCURRENCY
+from .ports.defaults import FORWARD_SAAS_API_HARD_BLOCK_REQUESTS_PER_MINUTE
+from .ports.defaults import LATEST_COLLECTED_SNAPSHOT
+from .ports.defaults import LATEST_PROCESSED_SNAPSHOT
+from .ports.defaults import MAX_FORWARD_API_REQUESTS_PER_MINUTE
+from .ports.defaults import MAX_NQE_ASYNC_MAX_POLLS
+from .ports.defaults import MAX_NQE_ASYNC_POLL_INTERVAL_SECONDS
+from .ports.defaults import MAX_NQE_FETCH_ALL_MAX_PAGES
+from .ports.defaults import MAX_NQE_IDENTICAL_FULL_PAGE_STREAK_LIMIT
+from .ports.defaults import MAX_NQE_PAGE_SIZE
+from .ports.defaults import MAX_QUERY_FETCH_CONCURRENCY
+from .ports.exceptions import ForwardConnectivityError
+from .ports.exceptions import ForwardSyncError
+from .ports.forward_api import get_snapshots
+from .ports.models import ForwardChange
+from .ports.models import ForwardChangeApprovalRule
+from .ports.models import ForwardChangeCriterion
+from .ports.models import ForwardChangePolicy
+from .ports.models import ForwardChangePolicyRule
+from .ports.models import ForwardChangeValidationPolicy
+from .ports.models import ForwardChangeValidationRule
+from .ports.models import ForwardChangeValidationRun
+from .ports.models import ForwardDeviceAnalysis
+from .ports.models import ForwardDriftPolicy
+from .ports.models import ForwardIngestion
+from .ports.models import ForwardIngestionIssue
+from .ports.models import ForwardNQEMap
+from .ports.models import ForwardSource
+from .ports.models import ForwardSync
+from .ports.models import ForwardValidationRun
+from .ports.web_values import DEFAULT_CONFIG_BACKUP_PATH_PREFIX
+from .ports.web_values import format_site_rules
+from .ports.web_values import normalize_config_backup_path_prefix
+from .ports.web_values import normalize_site_rules
+from .ports.web_values import parse_site_rules_text
+from .ports.web_values import SiteRuleError
+from .utilities.absence_quarantine import DEFAULT_PRUNE_ABSENCE_HOURS
+from .utilities.absence_quarantine import DEFAULT_PRUNE_ABSENCE_RUNS
 from .utilities.primary_ip import overlay_rerun_needed
 from .utilities.query_registry import missing_query_specs_message
 from .utilities.query_registry import models_without_query_specs
@@ -69,15 +92,10 @@ from .utilities.runtime_guidance import DEFAULT_PUSHDOWN_FALLBACK_WARN_RATE
 from .utilities.runtime_guidance import (
     DEFAULT_PUSHDOWN_RUNTIME_FALLBACK_WARN_SHARE,
 )
-from .utilities.scope_reconciliation import DEFAULT_PRUNE_ABSENCE_HOURS
-from .utilities.scope_reconciliation import DEFAULT_PRUNE_ABSENCE_RUNS
-from .utilities.site_tag import format_site_rules
-from .utilities.site_tag import normalize_site_rules
-from .utilities.site_tag import parse_site_rules_text
-from .utilities.site_tag import SiteRuleError
 from .utilities.sync_facade import DEFAULT_ENABLE_BULK_ORM_FOR_NEW_SYNCS
 from .utilities.sync_facade import DEFAULT_ENABLE_COPY_SQL_FOR_NEW_SYNCS
 from .utilities.sync_facade import effective_scope_endpoints_by_include_tags
+from .utilities.tenant_scope import user_visible
 from .widgets import SiteRulesWidget
 
 
@@ -177,11 +195,15 @@ def _git_data_source_queryset():
 
 class ForwardSourceForm(NetBoxModelForm):
     comments = CommentField()
+    # The view restricts the choices to the tenants the user may see, and the
+    # model refuses any other.
+    tenant = DynamicModelChoiceField(queryset=Tenant.objects.all(), required=True)
 
     class Meta:
         model = ForwardSource
         fields = [
             "name",
+            "tenant",
             "type",
             "url",
             "description",
@@ -232,7 +254,7 @@ class ForwardSourceForm(NetBoxModelForm):
             or ForwardSourceDeploymentChoices.SAAS
         )
 
-        self.fieldsets = [FieldSet("name", "type", "url", name="Source")]
+        self.fieldsets = [FieldSet("name", "tenant", "type", "url", name="Source")]
 
         self.fields["url"] = forms.URLField(
             required=True,
@@ -507,6 +529,34 @@ class ForwardSourceForm(NetBoxModelForm):
                 "off unless generic endpoint inventory is intentional."
             ),
         )
+        self.fields["sync_vmware"] = forms.BooleanField(
+            required=False,
+            label="Sync VMware Hosts, Clusters and Virtual Machines",
+            help_text=(
+                "Off by default. Imports a cluster per vCenter, one device per "
+                "ESXi host, and the virtual machines it can name and place in a "
+                "vCenter (named by the ESXi row, or the only one), with one "
+                "interface per MAC. "
+                "Forward does not hold CPU, memory, disk, platform or "
+                "power state, so those stay empty. Objects the sync creates "
+                "carry the forward-vmware tag and the sync's own tag; only "
+                "those are updated or removed."
+            ),
+        )
+        self.fields["sync_kubernetes"] = forms.BooleanField(
+            required=False,
+            label="Sync Kubernetes Nodes and Clusters",
+            help_text=(
+                "Off by default. Places each Kubernetes node device Forward "
+                "collected in a cluster named after its control plane, with a "
+                "node role, a VRF per cluster, the pod blocks as prefixes and "
+                "the service addresses. Reads Forward's generated internal "
+                "Kubernetes tables (a stopgap until Forward has a Kubernetes "
+                "NQE model). Pods are never written as devices, with this on or "
+                "off. Objects it creates carry the forward-kubernetes tag and "
+                "the sync's own tag; only those are updated or removed."
+            ),
+        )
         self.fields["scope_endpoints_by_include_tags"] = forms.BooleanField(
             required=False,
             label="Scope SNMP Endpoints by Include Tags",
@@ -724,6 +774,8 @@ class ForwardSourceForm(NetBoxModelForm):
         self.fields["sync_generic_endpoints"].initial = bool(
             parameters.get("sync_generic_endpoints")
         )
+        self.fields["sync_vmware"].initial = bool(parameters.get("sync_vmware"))
+        self.fields["sync_kubernetes"].initial = bool(parameters.get("sync_kubernetes"))
         self.fields["site_rules"].initial = format_site_rules(
             parameters.get("site_rules")
         )
@@ -800,6 +852,8 @@ class ForwardSourceForm(NetBoxModelForm):
                     "sync_device_tags",
                     "sync_endpoints",
                     "sync_generic_endpoints",
+                    "sync_vmware",
+                    "sync_kubernetes",
                     "scope_endpoints_by_include_tags",
                     "site_rules",
                     "config_backup_data_source",
@@ -839,6 +893,8 @@ class ForwardSourceForm(NetBoxModelForm):
                     "sync_device_tags",
                     "sync_endpoints",
                     "sync_generic_endpoints",
+                    "sync_vmware",
+                    "sync_kubernetes",
                     "scope_endpoints_by_include_tags",
                     "site_rules",
                     "config_backup_data_source",
@@ -1038,6 +1094,8 @@ class ForwardSourceForm(NetBoxModelForm):
                 or DEFAULT_CONFIG_BACKUP_PATH_PREFIX
             ),
             "sync_generic_endpoints": bool(cleaned.get("sync_generic_endpoints")),
+            "sync_vmware": bool(cleaned.get("sync_vmware")),
+            "sync_kubernetes": bool(cleaned.get("sync_kubernetes")),
             "scope_endpoints_by_include_tags": bool(
                 cleaned.get("scope_endpoints_by_include_tags")
             ),
@@ -1259,6 +1317,8 @@ class ForwardSourceForm(NetBoxModelForm):
             "sync_generic_endpoints": bool(
                 self.cleaned_data.get("sync_generic_endpoints")
             ),
+            "sync_vmware": bool(self.cleaned_data.get("sync_vmware")),
+            "sync_kubernetes": bool(self.cleaned_data.get("sync_kubernetes")),
             "scope_endpoints_by_include_tags": bool(
                 self.cleaned_data.get("scope_endpoints_by_include_tags")
             ),
@@ -1280,9 +1340,11 @@ class ForwardSourceBulkEditForm(NetBoxModelBulkEditForm):
         required=False,
         initial="",
     )
+    tenant = DynamicModelChoiceField(queryset=Tenant.objects.all(), required=False)
 
     model = ForwardSource
     fields = (
+        "tenant",
         "type",
         "url",
         "description",
@@ -2008,7 +2070,7 @@ class ForwardNQEMapForm(NetBoxModelForm):
             },
         )
         if not self.is_bound:
-            first_source = ForwardSource.objects.order_by("pk").first()
+            first_source = user_visible(ForwardSource.objects.order_by("pk")).first()
             if first_source is not None:
                 self.fields["query_source"].initial = first_source.pk
 
@@ -2382,7 +2444,7 @@ class ForwardChangeForm(NetBoxModelForm):
         change to one would make the change's gate and the sync's merge fight over
         it. Once a change is staged its branch is part of what reviewers approved.
         """
-        from .change_control.branch_link import branch_blocker
+        from .ports.change_values import branch_blocker
 
         branch = self.cleaned_data.get("branch")
         reason = branch_blocker(self.instance, branch)
@@ -2672,3 +2734,186 @@ class ForwardChangeValidationRuleForm(NetBoxModelForm):
             problems = rule_parameter_problems(engine, self.cleaned_data["parameters"])
             if problems:
                 raise forms.ValidationError(problems)
+
+
+def _yes_no(label):
+    """A tri-state filter: either value, or both when nothing is chosen."""
+    return forms.NullBooleanField(
+        required=False,
+        label=label,
+        widget=forms.Select(
+            choices=(("", "---------"), ("true", "Yes"), ("false", "No"))
+        ),
+    )
+
+
+class ForwardSourceFilterForm(FilterForm):
+    model = ForwardSource
+    q = forms.CharField(required=False, label="Search")
+    status = forms.MultipleChoiceField(
+        choices=ForwardSourceStatusChoices, required=False
+    )
+    type = forms.MultipleChoiceField(
+        choices=ForwardSourceDeploymentChoices, required=False
+    )
+    tenant_id = DynamicModelMultipleChoiceField(
+        queryset=Tenant.objects.all(), required=False, label="Tenant"
+    )
+
+
+class ForwardNQEMapFilterForm(FilterForm):
+    model = ForwardNQEMap
+    q = forms.CharField(required=False, label="Search")
+    enabled = _yes_no("Enabled")
+    built_in = _yes_no("Built-in")
+
+
+class ForwardSyncFilterForm(FilterForm):
+    model = ForwardSync
+    q = forms.CharField(required=False, label="Search")
+    status = forms.MultipleChoiceField(choices=ForwardSyncStatusChoices, required=False)
+    source = DynamicModelChoiceField(
+        queryset=ForwardSource.objects.all(), required=False
+    )
+    drift_policy = DynamicModelChoiceField(
+        queryset=ForwardDriftPolicy.objects.all(), required=False
+    )
+
+
+class ForwardIngestionFilterForm(FilterForm):
+    model = ForwardIngestion
+    q = forms.CharField(required=False, label="Search")
+    sync_id = DynamicModelMultipleChoiceField(
+        queryset=ForwardSync.objects.all(), required=False, label="Sync"
+    )
+
+
+class ForwardDriftPolicyFilterForm(FilterForm):
+    model = ForwardDriftPolicy
+    q = forms.CharField(required=False, label="Search")
+    enabled = _yes_no("Enabled")
+    baseline_mode = forms.MultipleChoiceField(
+        choices=ForwardDriftPolicyBaselineChoices, required=False
+    )
+
+
+class ForwardValidationRunFilterForm(FilterForm):
+    model = ForwardValidationRun
+    q = forms.CharField(required=False, label="Search")
+    status = forms.MultipleChoiceField(
+        choices=ForwardValidationStatusChoices, required=False
+    )
+    sync = DynamicModelChoiceField(queryset=ForwardSync.objects.all(), required=False)
+    policy = DynamicModelChoiceField(
+        queryset=ForwardDriftPolicy.objects.all(), required=False
+    )
+    allowed = _yes_no("Allowed")
+
+
+class ForwardDeviceAnalysisFilterForm(FilterForm):
+    model = ForwardDeviceAnalysis
+    q = forms.CharField(required=False, label="Search")
+    sync = DynamicModelChoiceField(queryset=ForwardSync.objects.all(), required=False)
+    device = DynamicModelChoiceField(queryset=Device.objects.all(), required=False)
+    reachable = _yes_no("Reachable")
+
+
+class ForwardChangeFilterForm(FilterForm):
+    model = ForwardChange
+    q = forms.CharField(required=False, label="Search")
+    source_id = DynamicModelMultipleChoiceField(
+        queryset=ForwardSource.objects.all(), required=False, label="Source"
+    )
+    state = forms.MultipleChoiceField(choices=ForwardChangeStateChoices, required=False)
+    verdict = forms.MultipleChoiceField(
+        choices=ForwardChangeVerdictChoices, required=False
+    )
+
+
+class ForwardChangePolicyFilterForm(FilterForm):
+    model = ForwardChangePolicy
+    q = forms.CharField(required=False, label="Search")
+    enabled = _yes_no("Enabled")
+
+
+class ForwardChangeValidationPolicyFilterForm(FilterForm):
+    model = ForwardChangeValidationPolicy
+    q = forms.CharField(required=False, label="Search")
+    enabled = _yes_no("Enabled")
+    require_passed_run = _yes_no("A current completed run is required")
+    run_on_submission = _yes_no("Run when the change is staged")
+
+
+class ForwardChangeValidationRunFilterForm(FilterForm):
+    model = ForwardChangeValidationRun
+    status = forms.MultipleChoiceField(
+        choices=ForwardValidationRunStatusChoices, required=False
+    )
+    trigger = forms.MultipleChoiceField(
+        choices=ForwardValidationTriggerChoices, required=False
+    )
+
+
+class _ModelDefaultsImportMixin:
+    """A column left out of a new row keeps the model's default.
+
+    NetBox does not fill model defaults on import, so an omitted number is
+    refused and an omitted checkbox is saved as off, which would create a
+    policy with its blocking checks silently disabled.
+    """
+
+    def __init__(self, data=None, *args, **kwargs):
+        super().__init__(data, *args, **kwargs)
+        if data is None or self.instance.pk:
+            return
+        defaults = {
+            field.name: field.get_default()
+            for field in self.instance._meta.concrete_fields
+            if field.name in self.fields
+            and field.name not in data
+            and field.has_default()
+        }
+        self.data = {**self.data, **defaults}
+
+
+class ForwardDriftPolicyImportForm(_ModelDefaultsImportMixin, CSVModelForm):
+    baseline_mode = CSVChoiceField(
+        choices=ForwardDriftPolicyBaselineChoices, required=False
+    )
+
+    class Meta:
+        model = ForwardDriftPolicy
+        fields = ForwardDriftPolicyForm.Meta.fields
+
+
+class ForwardChangePolicyImportForm(_ModelDefaultsImportMixin, PrimaryModelImportForm):
+    class Meta:
+        model = ForwardChangePolicy
+        fields = (
+            "name",
+            "enabled",
+            "min_pre_approvals",
+            "min_post_approvals",
+            "description",
+            "owner",
+            "comments",
+            "tags",
+        )
+
+
+class ForwardChangeValidationPolicyImportForm(
+    _ModelDefaultsImportMixin, PrimaryModelImportForm
+):
+    class Meta:
+        model = ForwardChangeValidationPolicy
+        fields = (
+            "name",
+            "enabled",
+            "min_score",
+            "require_passed_run",
+            "run_on_submission",
+            "description",
+            "owner",
+            "comments",
+            "tags",
+        )

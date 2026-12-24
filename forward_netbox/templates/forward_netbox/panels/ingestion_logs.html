@@ -1,0 +1,14 @@
+<div class="row mb-3">
+  <div id="ingestion_poll"
+       class="col col-md-12"
+       hx-get="{% url 'plugins:forward_netbox:forwardingestion_logs' pk=object.pk %}?stage={{ active_stage|default:'sync' }}"
+       hx-trigger="{% if job_running %}every 15s{% else %}none{% endif %}"
+       hx-target="#ingestion_logs"
+       hx-select="#ingestion_logs"
+       hx-select-oob="#ingestion_status:innerHTML,#ingestion_progress:innerHTML,#ingestion_statistics:innerHTML,#change_explainability:innerHTML,#object_tabs:innerHTML,#ingestion_merge_button:innerHTML"
+       hx-swap="innerHTML">
+  </div>
+  <div id="ingestion_logs" class="col col-md-12">
+    {% include 'forward_netbox/partials/job_logs.html' with job=object.job merge_job=merge_job job_results=job_results merge_job_results=merge_job_results active_stage=active_stage merge_disabled=merge_disabled %}
+  </div>
+</div>

@@ -36,6 +36,9 @@ def snapshot():
     return {
         "id": SNAPSHOT_ID,
         "state": "PROCESSED",
+        "processingTrigger": "COLLECTION",
+        "advancedReachabilityState": "UNPROCESSED",
+        "isDraft": False,
         "createdAt": "2026-01-01T00:00:00Z",
         "processedAt": "2026-01-01T00:10:00Z",
     }
@@ -61,7 +64,16 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/api/networks":
             return self._send(
-                200, [{"id": NETWORK_ID, "name": "UAT network", "orgId": "uat-org"}]
+                200,
+                [
+                    {
+                        "id": NETWORK_ID,
+                        "name": "UAT network",
+                        "orgId": "uat-org",
+                        "creator": "uat@example.test",
+                        "creatorId": "uat-user",
+                    }
+                ],
             )
         base = f"/api/networks/{NETWORK_ID}"
         if path == f"{base}/snapshots":

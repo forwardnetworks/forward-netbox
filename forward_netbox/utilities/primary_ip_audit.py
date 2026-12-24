@@ -11,7 +11,7 @@
 #                                is not on the device in NetBox
 #   interface_present_no_ip    - target interface present, but no IP is assigned to
 #                                it in NetBox (the apply/assignment gap)
-from .forward_api import get_device_mgmt_tags
+from ..ports.forward_api import get_device_mgmt_tags
 from .interface_naming import resolve_mgmt_interface_name
 from .primary_ip import _branch_interface_ips
 from .primary_ip import resolve_primary_ip_assignments

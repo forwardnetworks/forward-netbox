@@ -30,6 +30,8 @@
 # next sync, along with any comments or journal entries on them.
 from django.apps import apps
 
+from . import tenant_scope
+
 SAMPLE_LIMIT = 25
 
 
@@ -55,7 +57,7 @@ def fetch_emitted_hardware_notice_rows(sync, *, client=None):
     from django.contrib.contenttypes.models import ContentType
 
     from ..models import ForwardNQEMap
-    from .forward_api import run_nqe_query
+    from ..ports.forward_api import run_nqe_query
 
     app_label, model_name = "netbox_dlm", "hardwarenotice"
     try:
@@ -178,7 +180,8 @@ def stale_hardware_notices(emitted_slugs, *, sample_limit=SAMPLE_LIMIT):
 def delete_stale_hardware_notices(notice_ids):
     """Delete the notices the audit identified. Device types are left alone."""
     HardwareNotice = _hardware_notice_model()
-    if HardwareNotice is None or not notice_ids:
+    if HardwareNotice is None or not notice_ids or tenant_scope.shared_estate():
+        # A notice has no tenant, so nothing may sweep it for one of several.
         return {"deleted_notice_count": 0}
     # Device types are deliberately NOT deleted. A Device Type Library import
     # creates them intentionally and an empty one is not evidence of a mistake;

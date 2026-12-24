@@ -60,8 +60,9 @@ from netbox_branching.utilities import deactivate_branch
 from rq.timeouts import JobTimeoutException
 from utilities.serialization import deserialize_object
 
-from .bulk_delete import lock_tables_for_writes
-from .merge_profiling import profile_scope
+from ..ports.tenancy import tenant_scope
+from ..ports.merge_services import profile_scope
+from ..ports.unit_of_work import lock_tables_for_writes
 
 # SQL chunk size handed to bulk_create (splits the multi-row INSERT).
 BULK_MERGE_BATCH_SIZE = 1000
@@ -342,7 +343,9 @@ def _emit_main_object_changes_impl(
     from django.db.models import prefetch_related_objects
     from netbox_branching.models import AppliedChange
 
-    from .apply_engine_bulk import _serializer_prefetch_fields
+    from ..ports.merge_services import (
+        serializer_prefetch_fields as _serializer_prefetch_fields,
+    )
 
     for start in range(0, len(objects), BULK_MERGE_BATCH_SIZE):
         chunk = objects[start : start + BULK_MERGE_BATCH_SIZE]
@@ -1150,7 +1153,9 @@ def _converge_resumed_creates(
     item_by_pk = {collapsed.key[1]: collapsed for collapsed in items}
     succeeded = []
     failed = []
-    from .apply_engine_bulk import _serializer_prefetch_fields
+    from ..ports.merge_services import (
+        serializer_prefetch_fields as _serializer_prefetch_fields,
+    )
 
     prefetch_fields = _serializer_prefetch_fields(model_class)
     with transaction.atomic():
@@ -1818,6 +1823,128 @@ def _add_m2m_create_dependencies(collapsed_changes, change_logger):
     return added
 
 
+def _set_null_delete_edges(collapsed_changes):
+    """DELETE->DELETE edges the framework derived only from a SET_NULL field.
+
+    `_build_fk_dependency_graph` step 3 orders a DELETE whose ``prechange_data``
+    names another deleted row before that row ("child before parent"), for
+    every ForeignKey alike. For a nullable ``on_delete=SET_NULL`` field that
+    order is not needed: deleting the referenced row first only blanks the
+    field. It is also not always possible. An interface whose
+    ``primary_mac_address`` is a MAC assigned to that same interface, both
+    deleted, gives MAC-after-interface from the interface's field and
+    interface-after-MAC from the MAC's ``assigned_object``: a two-node cycle,
+    and the whole merge raises "Cycle detected in dependency graph".
+
+    Branching's own sorter breaks such loops in
+    ``SquashMergeStrategy._break_dependency_cycles`` (any nullable FK, via a
+    synthetic ``predelete_<field>`` UPDATE keyed by a 3-tuple), but
+    `_order_collapsed_changes_fast` replaces that sorter and never called it, so
+    every DELETE cycle reached the sort. This is the plugin's equivalent for
+    DELETEs, narrowed to SET_NULL fields: dropping the edge needs no synthetic
+    change, which the logical-key accounting here would count as its own row.
+
+    Returns ``(referenced_key, referencing_key)`` pairs, i.e. edges where the
+    referenced DELETE ``depends_on`` the referencing one. A pair is left out when
+    the referencing row also names the target through any field that is not
+    SET_NULL (another ForeignKey or a GenericForeignKey), because then the edge
+    is a real child-before-parent order.
+    """
+    deletes = {
+        key: change
+        for key, change in collapsed_changes.items()
+        if change.final_action == ActionType.DELETE
+    }
+    edges = []
+    for key, change in deletes.items():
+        prechange = change.prechange_data or {}
+        if not isinstance(prechange, dict) or not prechange:
+            continue
+        meta = getattr(getattr(change, "model_class", None), "_meta", None)
+        if meta is None:
+            continue
+        set_null_targets = set()
+        other_targets = set()
+        for field in meta.get_fields():
+            if not isinstance(field, models.ForeignKey):
+                continue
+            value = prechange.get(field.name)
+            if not value:
+                continue
+            target = (field.related_model._meta.label_lower, value)
+            if target == key or target not in deletes:
+                continue
+            if field.null and field.remote_field.on_delete is models.SET_NULL:
+                set_null_targets.add(target)
+            else:
+                other_targets.add(target)
+        if not set_null_targets:
+            continue
+        for field in meta.private_fields:
+            if not isinstance(field, GenericForeignKey):
+                continue
+            ct_value = prechange.get(field.ct_field) or prechange.get(
+                f"{field.ct_field}_id"
+            )
+            fk_value = prechange.get(field.fk_field)
+            if not (ct_value and fk_value):
+                continue
+            try:
+                content_type = ContentType.objects.get_for_id(ct_value)
+            except ContentType.DoesNotExist:
+                continue
+            app_label, model_name = content_type.natural_key()
+            other_targets.add((f"{app_label}.{model_name}", fk_value))
+        for target in sorted(set_null_targets - other_targets, key=repr):
+            edges.append((target, key))
+    return edges
+
+
+def _break_set_null_delete_cycles(collapsed_changes, change_logger):
+    """Drop a SET_NULL-derived DELETE edge when, and only when, it closes a cycle.
+
+    See `_set_null_delete_edges`. An edge that closes no cycle is kept, so a
+    merge that orders today orders exactly as before. The deletes then apply
+    referenced-row first; the database blanks the SET_NULL field and the
+    referencing row's own DELETE follows.
+    """
+    removed = 0
+    for target_key, referencing_key in _set_null_delete_edges(collapsed_changes):
+        target = collapsed_changes[target_key]
+        if referencing_key not in target.depends_on:
+            continue
+        # The edge is target -> referencing. It closes a cycle when the
+        # referencing DELETE already (transitively) depends on the target.
+        seen = {referencing_key}
+        pending = [referencing_key]
+        closes = False
+        while pending and not closes:
+            current = collapsed_changes.get(pending.pop())
+            if current is None:
+                continue
+            for dependency in current.depends_on:
+                if dependency == target_key:
+                    closes = True
+                    break
+                if dependency in seen or dependency not in collapsed_changes:
+                    continue
+                seen.add(dependency)
+                pending.append(dependency)
+        if not closes:
+            continue
+        target.depends_on.discard(referencing_key)
+        collapsed_changes[referencing_key].depended_by.discard(target_key)
+        removed += 1
+    if removed:
+        change_logger.debug(
+            "Dropped %d DELETE ordering edge(s) derived only from a SET_NULL "
+            "field that closed a cycle (e.g. an interface's primary MAC "
+            "assigned to that interface); the referenced row is deleted first.",
+            removed,
+        )
+    return removed
+
+
 def _add_protected_child_delete_dependencies(collapsed_changes, change_logger):
     """Order child DELETEs before parent DELETEs using destination state.
 
@@ -2017,9 +2144,10 @@ def _order_collapsed_changes_fast(collapsed_changes, change_logger, operation):
     if not to_process:
         return []
 
-    # The exact 1.1.1 runtime breaks cycles inside its own sorter rather than
-    # exposing a helper. This custom O((V+E) log V) sorter owns the equivalent
-    # deterministic pair split before reusing the framework dependency graph.
+    # Branching's own sorter breaks cycles with
+    # `SquashMergeStrategy._break_dependency_cycles`; this custom O((V+E) log V)
+    # sorter does not call it. It owns the CREATE pair split below and, for
+    # DELETEs, `_break_set_null_delete_cycles` after the graph build.
     with profile_scope(
         "dependency_cycle_preparation", owner="ours", rows=len(to_process)
     ):
@@ -2050,6 +2178,10 @@ def _order_collapsed_changes_fast(collapsed_changes, change_logger, operation):
         SquashMergeStrategy._build_fk_dependency_graph(
             deletes, updates, creates, change_logger
         )
+        # The framework's child-before-parent DELETE edges include ones a
+        # SET_NULL field implies; those can form a cycle (interface <-> its
+        # primary MAC). Break only such cycles, before anything adds more edges.
+        _break_set_null_delete_cycles(to_process, change_logger)
         # Both restore edges the framework can only derive from a branch
         # preimage, which branch-native bulk changes may not carry. They must
         # run after the framework graph build and before the signal, so a
@@ -2756,7 +2888,7 @@ def _bulk_merge_changes_main(
         nonlocal set_based_mac_batch
         if not set_based_mac_batch:
             return
-        from .merge_set_based import apply_set_based_mac_range
+        from ..ports.merge_services import apply_set_based_mac_range
 
         pending = set_based_mac_batch
         set_based_mac_batch = []
@@ -2793,7 +2925,7 @@ def _bulk_merge_changes_main(
         from netbox.context import current_request
         from utilities.exceptions import AbortRequest
 
-        from .bulk_delete import collector_delete_without_model_signals
+        from ..ports.unit_of_work import collector_delete_without_model_signals
 
         pending = prefix_batch
         action_value = prefix_batch_action
@@ -2925,6 +3057,14 @@ def _bulk_merge_changes_main(
         if collapsed_change.final_action == ActionType.SKIP:
             _record_success(collapsed_change, logical_models[logical_key])
 
+    delete_guard = tenant_scope.get().merge_delete_guard(merge_sync_id)
+    deleting = frozenset()
+    if delete_guard is not None:
+        deleting = frozenset(
+            (change.model_class._meta.label_lower, change.key[1])
+            for change in ordered
+            if getattr(change.final_action, "value", change.final_action) == "delete"
+        )
     timed_out = False
     try:
         for collapsed_change in ordered:
@@ -2934,6 +3074,12 @@ def _bulk_merge_changes_main(
                 continue
             model_class = collapsed_change.model_class
             models_touched.add(model_class)
+
+            if delete_guard is not None and action_value == "delete":
+                refusal = delete_guard(model_class, collapsed_change.key[1], deleting)
+                if refusal is not None:
+                    _record_failure(collapsed_change, failure=refusal)
+                    continue
 
             use_set_based_mac = bool(
                 set_based_decision is not None

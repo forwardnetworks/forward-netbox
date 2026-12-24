@@ -12,6 +12,7 @@ something should be deleted on its own; see `prune_out_of_scope_catalogue`.
 """
 
 from django.db.models.functions import Lower
+from . import tenant_scope
 
 # Entry model -> (entry model name, parent FK on the entry, parent model name).
 # The cleanup's allowlist: nothing outside these six models is ever touched.
@@ -75,6 +76,7 @@ REFUSED_NOT_ENABLED = "model_not_enabled_on_this_sync"
 REFUSED_NO_SCOPE = "no_device_tag_scope_configured"
 REFUSED_EMPTY_SCOPE = "forward_returned_no_in_scope_definitions"
 REFUSED_FRACTION = "too_large_a_share_of_the_catalogue"
+_REFUSED_FETCH_FAILED = "forward_fetch_failed"
 
 
 class CatalogueCleanupRefused(RuntimeError):
@@ -136,12 +138,19 @@ def _fetch_scope_names(sync, model_strings):
     context = fetcher.resolve_context()
     if not context.scoped_device_names:
         raise CatalogueCleanupRefused(REFUSED_NO_SCOPE)
+    # The complete result. A Forward diff or the narrowing to what changed since
+    # the last merge names only the rows that changed, so a definition an
+    # in-scope device still holds, unchanged, would read as out of scope.
     fetcher.fetch_workloads(
         context,
         model_strings=list(model_strings),
         validate_rows=False,
         include_diagnostics=False,
+        complete_result=True,
     )
+    # A map that did not answer leaves its definitions out of both sets.
+    if any(result.failure_count for result in fetcher.model_results):
+        raise CatalogueCleanupRefused(_REFUSED_FETCH_FAILED)
     return fetcher.catalogue_scope_names
 
 
@@ -273,6 +282,11 @@ def prune_out_of_scope_catalogue(sync, *, scope_names=None):
             }
             continue
         entry_model, parent_fk, parent_model = catalogue_models(model_string)
+        if tenant_scope.shared_estate():
+            raise CatalogueCleanupRefused(
+                "Catalogue rows have no tenant, so they are not removed while "
+                "more than one tenant owns a source."
+            )
         for model in (entry_model, parent_model):
             label = f"{model._meta.app_label}.{model._meta.model_name}"
             if label not in CATALOGUE_CLEANUP_MODELS:

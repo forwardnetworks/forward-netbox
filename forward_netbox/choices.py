@@ -46,6 +46,25 @@ FORWARD_ACI_MODELS = (
     "netbox_cisco_aci.acistaticportbinding",
 )
 
+# The tag on everything the VMware sync creates. Only objects carrying it are
+# updated or removed by the sync, and the plugin's other device paths (scope
+# reconciliation, unmanaged-device prune, identity audit, other-site move)
+# leave a device carrying it alone: an ESXi host device is the VMware sync's,
+# not the device sync's, and Forward's device rows never name it.
+FORWARD_VMWARE_TAG_SLUG = "forward-vmware"
+
+
+# The opt-in VMware sync. These models are fed by one step that reads the VMware maps
+# together, only when the source's `sync_vmware` switch is on: a virtual machine's
+# cluster depends on how many vCenters the whole result holds, so the rows cannot be
+# applied map by map. Core NetBox models, so not optional per sync; the source switch is
+# the opt-in.
+FORWARD_VMWARE_MODELS = (
+    "virtualization.cluster",
+    "virtualization.virtualmachine",
+    "virtualization.vminterface",
+)
+
 FORWARD_SUPPORTED_MODELS = (
     "dcim.site",
     "dcim.manufacturer",
@@ -68,6 +87,7 @@ FORWARD_SUPPORTED_MODELS = (
     *FORWARD_BGP_MODELS,
     *FORWARD_ACI_MODELS,
     *FORWARD_DLM_MODELS,
+    *FORWARD_VMWARE_MODELS,
 )
 
 FORWARD_OPTIONAL_MODELS = {

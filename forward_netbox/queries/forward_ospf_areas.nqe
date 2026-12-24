@@ -3,9 +3,12 @@
  * @description Optional raw NQE for netbox-routing OSPF area rows derived from Forward structured OSPF state.
  */
 
+import "netbox_utilities";
+
 @query
 f(forward_netbox_shard_keys: List<String>) =
 foreach device in network.devices
+where !isKubernetesPod(device)
 where device.snapshotInfo.result == DeviceSnapshotResult.completed
 where device.platform.vendor != Vendor.FORWARD_CUSTOM
 foreach network_instance in device.networkInstances

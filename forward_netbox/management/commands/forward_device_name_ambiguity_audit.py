@@ -3,8 +3,9 @@ import json
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 
-from forward_netbox.models import ForwardSync
+from forward_netbox.ports.models import ForwardSync
 from forward_netbox.utilities.ownership import device_name_ambiguity_report
+from forward_netbox.utilities.tenancy import find_by_name
 
 
 class Command(BaseCommand):
@@ -21,6 +22,11 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--tenant",
+            default="",
+            help="Tenant name, when two tenants use the same source or sync name.",
+        )
         parser.add_argument("--sync-id", type=int, default=0)
         parser.add_argument("--sync-name", default="")
         parser.add_argument(
@@ -64,5 +70,5 @@ class Command(BaseCommand):
         if sync_id:
             return ForwardSync.objects.filter(pk=sync_id).first()
         if sync_name:
-            return ForwardSync.objects.filter(name=sync_name).first()
+            return find_by_name(ForwardSync, sync_name, options.get("tenant"))
         return ForwardSync.objects.order_by("-id").first()

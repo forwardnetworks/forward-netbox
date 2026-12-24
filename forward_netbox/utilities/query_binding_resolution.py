@@ -7,14 +7,14 @@ from django.db import transaction
 from rq.timeouts import JobTimeoutException
 
 from ..models import ForwardNQEMap
-from .forward_api import add_org_nqe_query
-from .forward_api import commit_org_nqe_queries
-from .forward_api import edit_org_nqe_query
-from .forward_api import get_committed_nqe_query
-from .forward_api import get_nqe_query_history
-from .forward_api import get_nqe_repository_query_index
-from .forward_api import has_nqe_library_write_permission
-from .plugin_integrations.registry import optional_integration_for_model
+from ..ports.forward_api import add_org_nqe_query
+from ..ports.forward_api import commit_org_nqe_queries
+from ..ports.forward_api import edit_org_nqe_query
+from ..ports.forward_api import get_committed_nqe_query
+from ..ports.forward_api import get_nqe_query_history
+from ..ports.forward_api import get_nqe_repository_query_index
+from ..ports.forward_api import has_nqe_library_write_permission
+from ..ports.plugin_integrations import optional_integration_for_model
 from .query_execution_contract import declared_query_parameters
 from .query_registry import BUILTIN_SEEDED_QUERY_MAPS
 from .query_registry import get_query_specs

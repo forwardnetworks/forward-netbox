@@ -11,11 +11,11 @@ from dataclasses import field
 
 from django.db import transaction
 
+from ..ports.forward_workspace import open_api as _open_api
 from .actions import _journal
 from .actions import _lock
-from .workspace import _open_api
-from .workspace import _source_network
-from .workspace import SCOPABLE_STATES
+from .workspace_values import SCOPABLE_STATES
+from .workspace_values import source_network as _source_network
 
 
 @dataclass(frozen=True)
