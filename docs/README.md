@@ -8,15 +8,15 @@ Forward 26.6 is the baseline for async NQE.
 
 ## Release Compatibility
 
-The `26.12.0` release candidate is tested on NetBox `4.8.0-beta1` with `netbox-branching` `1.3.0b1` (a pre-release), and on NetBox `4.7.4` with `netbox-branching` `1.2.3`. Expand for the published release history and candidate notes.
+The `26.12.0` release is tested on NetBox `4.8.0-beta1` with `netbox-branching` `1.3.0b1` (a pre-release), and on NetBox `4.7.4` with `netbox-branching` `1.2.3`. Expand for the published release history and release notes.
 
 <details>
 <summary>Release compatibility history</summary>
 
 | Plugin Release | NetBox Version | Status |
 | --- | --- | --- |
-| `v26.12.0` | tested on NetBox `4.8.0-beta1` with `netbox-branching` `1.3.0b1` (a pre-release) and NetBox `4.7.4` with `netbox-branching` `1.2.3` | Release candidate; VMware hosts, clusters and virtual machines sync (recorded row shapes), site-move fixes, complete-result fetches and VLAN range guards. Tenant scoping of the sync: every source needs a tenant (run `forward_tenant_backfill`); the REST field for the Forward base URL is `forward_url`; running a sync needs `run_forwardsync` (see the upgrade guide). NetBox 4.7.4 was verified only by a manual full test suite run, without the upgrade, package or UI checks; the automated release checks cover NetBox 4.8 only. |
-| `v3.0.19` | NetBox `4.7.x` supported, tested on `4.7.4`; needs netbox-branching `1.2.x`, tested on `1.2.3` | Current release; Site rules tag dropdown works in NetBox, Predict status on Forward 26.11, browser UAT release gate |
+| `v26.12.0` | tested on NetBox `4.8.0-beta1` with `netbox-branching` `1.3.0b1` (a pre-release) and NetBox `4.7.4` with `netbox-branching` `1.2.3` | Current release; VMware hosts, clusters and virtual machines sync (recorded row shapes), site-move fixes, complete-result fetches and VLAN range guards. Tenant scoping of the sync: every source needs a tenant (run `forward_tenant_backfill`); the REST field for the Forward base URL is `forward_url`; running a sync needs `run_forwardsync` (see the upgrade guide). NetBox 4.7.4 was verified only by a manual full test suite run, without the upgrade, package or UI checks; the automated release checks cover NetBox 4.8 only. |
+| `v3.0.19` | NetBox `4.7.x` supported, tested on `4.7.4`; needs netbox-branching `1.2.x`, tested on `1.2.3` | Superseded by `v26.12.0`; Site rules tag dropdown works in NetBox, Predict status on Forward 26.11, browser UAT release gate |
 | `v3.0.18` | NetBox `4.7.x` supported, tested on `4.7.4`; needs netbox-branching `1.2.x`, tested on `1.2.3` | Superseded by `v3.0.19`; WITHDRAWN, never use it (the tag dropdown did not load Forward tags; PyPI and GitHub releases removed); Site mapping rules as an editable table with Forward tag and NetBox site pickers |
 | `v3.0.17` | NetBox `4.7.x` supported, tested on `4.7.4`; needs netbox-branching `1.2.x`, tested on `1.2.3` | Superseded by `v3.0.18`; Site mapping rules: map Forward locations or tags to NetBox sites from the source settings |
 | `v3.0.16` | NetBox `4.7.x` supported, tested on `4.7.4`; needs netbox-branching `1.2.x`, tested on `1.2.3` | Superseded by `v3.0.17`; Change counts for completed runs, held unmanaged deletes, NetBox_Site_ device tag, safe site moves |
