@@ -22,6 +22,8 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
+from .validated_runtime_fixture import validated_runtime
+
 from forward_netbox.utilities.apply_engine_decision import (
     COPY_SQL_SUPPORTED_PLUGIN_APPS,
 )
@@ -30,6 +32,12 @@ from forward_netbox.utilities.health import _fast_path_runtime_check
 
 class AHealthyRuntimeSaysNothingTest(SimpleTestCase):
     """The common case must produce no row at all."""
+
+    def setUp(self):
+        super().setUp()
+        runtime = validated_runtime()
+        runtime.__enter__()
+        self.addCleanup(runtime.__exit__, None, None, None)
 
     def test_the_validated_plugin_set_raises_no_warning(self):
         with patch(
@@ -44,6 +52,12 @@ class AHealthyRuntimeSaysNothingTest(SimpleTestCase):
 
 class AnUnvalidatedPluginIsNamedTest(SimpleTestCase):
     """The actionable part is WHICH plugin, not that a tuple mismatched."""
+
+    def setUp(self):
+        super().setUp()
+        runtime = validated_runtime()
+        runtime.__enter__()
+        self.addCleanup(runtime.__exit__, None, None, None)
 
     def test_an_extra_plugin_is_named_and_the_cost_is_stated(self):
         with patch(

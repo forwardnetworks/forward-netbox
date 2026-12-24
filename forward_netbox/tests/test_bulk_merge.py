@@ -40,6 +40,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardIngestionIssue
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.bulk_merge import bulk_merge_changes
 from forward_netbox.utilities.merge import merge_branch
 
@@ -128,6 +129,7 @@ class BulkMergeIntegrationTest(CleanTransactionTestCase):
 
     def _ingestion_for_branch(self, branch, suffix):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name=f"bulk-merge-source-{suffix}",
             type="saas",
             url="https://fwd.app",
@@ -1261,6 +1263,14 @@ class BulkMergeIntegrationTest(CleanTransactionTestCase):
 
     @unittest.skipUnless(DLM_INSTALLED, "netbox-dlm is not installed")
     def test_dlm_protected_version_delete_follows_destination_fk_reassignment(self):
+        self._dlm_reassignment_merge(old_reference_recorded=False)
+
+    @unittest.skipUnless(DLM_INSTALLED, "netbox-dlm is not installed")
+    def test_dlm_version_delete_merges_with_the_old_reference_recorded(self):
+        # The sync snapshots a row before it updates it, so this is what it records.
+        self._dlm_reassignment_merge(old_reference_recorded=True)
+
+    def _dlm_reassignment_merge(self, *, old_reference_recorded):
         from django.apps import apps
         from netbox_branching.merge_strategies.squash import SquashMergeStrategy
 
@@ -1335,6 +1345,12 @@ class BulkMergeIntegrationTest(CleanTransactionTestCase):
                 )
             )
 
+        if not old_reference_recorded:
+            changes = branch.get_unmerged_changes()
+            for change in changes.filter(changed_object_type__model="devicesoftware"):
+                recorded = dict(change.prechange_data or {})
+                recorded.pop("software_version", None)
+                changes.filter(pk=change.pk).update(prechange_data=recorded)
         collapsed, _ = SquashMergeStrategy._collapse_changes(
             branch.get_unmerged_changes().order_by("time"),
             self.logger,
@@ -1342,9 +1358,9 @@ class BulkMergeIntegrationTest(CleanTransactionTestCase):
         update = collapsed[("netbox_dlm.devicesoftware", device_software.pk)]
         # Exact production condition: the branch update has no usable old FK,
         # even though main is still protected by that relation.
-        self.assertNotEqual(
-            (update.prechange_data or {}).get("software_version"),
-            retiring.pk,
+        self.assertEqual(
+            (update.prechange_data or {}).get("software_version") == retiring.pk,
+            old_reference_recorded,
         )
 
         merge_branch(ingestion, user=self.user)
@@ -3058,6 +3074,7 @@ class BulkMergeIntegrationTest(CleanTransactionTestCase):
             model="Module Bay Merge Module Type",
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="module-bay-merge-source",
             type="saas",
             url="https://fwd.app",
@@ -3124,6 +3141,7 @@ class BulkMergeIntegrationTest(CleanTransactionTestCase):
 
     def test_merge_branch_reports_collapsed_logical_change_totals(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="logical-total-source",
             type="saas",
             url="https://fwd.app",
@@ -3181,6 +3199,7 @@ class BulkMergeIntegrationTest(CleanTransactionTestCase):
         from netbox_branching.models import ObjectChange
 
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="exact-retry-source",
             type="saas",
             url="https://fwd.app",
@@ -3282,6 +3301,7 @@ class BulkMergeIntegrationTest(CleanTransactionTestCase):
         )
         merge_request_id = uuid.uuid4()
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="prefix-production-merge-source",
             type="saas",
             url="https://fwd.app",
@@ -3446,6 +3466,7 @@ class SingleBranchExecutorTest(CleanTransactionTestCase):
 
         self.user = get_user_model().objects.create_user(username="sbe-user")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="sbe-source",
             type="saas",
             url="https://fwd.app",
@@ -3574,7 +3595,7 @@ class SingleBranchExecutorTest(CleanTransactionTestCase):
         self.assertIn("delete the ingestion to discard", held[0])
 
     def test_a_held_run_can_still_be_merged_by_the_operator(self):
-        from forward_netbox.utilities.ingestion_merge import sync_merge_ingestion
+        from forward_netbox.utilities.merge_flow import sync_merge_ingestion
 
         with patch(
             "forward_netbox.utilities.single_branch_executor.decide_run_size_hold",
@@ -4159,6 +4180,7 @@ class Phase4BulkStageTest(CleanTransactionTestCase):
             site=site,
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="lag-source",
             type="saas",
             url="https://forward.example",
@@ -4258,6 +4280,7 @@ class Phase4BulkStageTest(CleanTransactionTestCase):
             site=site,
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="rollback-source",
             type="saas",
             url="https://forward.example",
@@ -4344,6 +4367,7 @@ class Phase4BulkStageTest(CleanTransactionTestCase):
             description="unchanged",
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="self-parent-source",
             type="saas",
             url="https://forward.example",
@@ -4436,6 +4460,7 @@ class Phase4BulkStageTest(CleanTransactionTestCase):
         )
         cable = Cable.objects.create(a_terminations=[parent], b_terminations=[remote])
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="cabled-success-source",
             type="saas",
             url="https://forward.example",
@@ -4621,6 +4646,7 @@ class Phase4BulkStageTest(CleanTransactionTestCase):
         )
         cable = Cable.objects.create(a_terminations=[parent], b_terminations=[remote])
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="cabled-parent-source",
             type="saas",
             url="https://forward.example",
@@ -4721,6 +4747,7 @@ class Phase4BulkStageTest(CleanTransactionTestCase):
         DeviceRole.objects.create(name="Scope Role", slug="scope-role")
         Site.objects.create(name="Scope Site", slug="scope-site")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="scope-source",
             type="saas",
             url="https://forward.example",
@@ -4815,6 +4842,7 @@ class Phase4BulkStageTest(CleanTransactionTestCase):
         )
         site = Site.objects.create(name="Branch Device Site", slug="branch-device-site")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="branch-device-source",
             type="saas",
             url="https://forward.example",
@@ -4881,6 +4909,7 @@ class Phase4BulkStageTest(CleanTransactionTestCase):
         )
         Site.objects.create(name="Scope Rollback Site", slug="scope-rollback-site")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="scope-rollback-source",
             type="saas",
             url="https://forward.example",

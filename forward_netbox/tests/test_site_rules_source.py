@@ -5,6 +5,7 @@
 # has to tell the operator what the default is: the Forward location is the NetBox
 # site unless a mapping applies.
 import re
+from pathlib import Path
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
@@ -12,6 +13,7 @@ from django.test import TestCase
 
 from forward_netbox.forms import ForwardSourceForm
 from forward_netbox.models import ForwardSource
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 RULES = [
     {"kind": "location", "pattern": "Hall A*", "site": "Campus East"},
@@ -22,6 +24,7 @@ RULES_TEXT = "location Hall A* -> Campus East\ntag Prod -> core"
 
 def _source(**parameters):
     return ForwardSource(
+        tenant=default_tenant(),
         name="rules-source",
         type="saas",
         url="https://fwd.app",
@@ -33,6 +36,13 @@ def _source(**parameters):
             **parameters,
         },
     )
+
+
+def _page_text(rendered):
+    """The widget's markup plus the builder script the page loads from a file."""
+    script = Path(__file__).parents[1] / "static/forward_netbox/js/site_rules.js"
+    assert "forward_netbox/js/site_rules.js" in rendered
+    return rendered + script.read_text(encoding="utf-8")
 
 
 class ModelValidationTest(TestCase):
@@ -58,6 +68,7 @@ class ModelValidationTest(TestCase):
 class FormTest(TestCase):
     def _data(self, **overrides):
         data = {
+            "tenant": default_tenant().pk,
             "name": "rules-source",
             "type": "saas",
             "username": "user@example.com",
@@ -178,7 +189,9 @@ class WidgetTest(TestCase):
 
         widget = SiteRulesWidget()
         widget.source_id = source_id
-        return widget.render("site_rules", value, attrs={"id": "id_site_rules"})
+        return _page_text(
+            widget.render("site_rules", value, attrs={"id": "id_site_rules"})
+        )
 
     def test_the_textarea_is_the_field_and_holds_the_rules(self):
         html = self._html()
@@ -217,7 +230,9 @@ class LocationSuggestionsTest(TestCase):
 
         widget = SiteRulesWidget()
         widget.source_id = source_id
-        return widget.render("site_rules", "", attrs={"id": "id_site_rules"})
+        return _page_text(
+            widget.render("site_rules", "", attrs={"id": "id_site_rules"})
+        )
 
     def test_the_location_field_offers_a_list_of_forward_locations(self):
         html = self._html(source_id=7)
@@ -266,7 +281,9 @@ class RulesTableTest(TestCase):
 
         widget = SiteRulesWidget()
         widget.source_id = source_id
-        return widget.render("site_rules", RULES_TEXT, attrs={"id": "id_site_rules"})
+        return _page_text(
+            widget.render("site_rules", RULES_TEXT, attrs={"id": "id_site_rules"})
+        )
 
     def test_the_table_and_its_site_list_are_rendered(self):
         html = self._html()
@@ -359,7 +376,9 @@ class NetBoxSelectEnhancerTest(TestCase):
 
         widget = SiteRulesWidget()
         widget.source_id = 7
-        return widget.render("site_rules", RULES_TEXT, attrs={"id": "id_site_rules"})
+        return _page_text(
+            widget.render("site_rules", RULES_TEXT, attrs={"id": "id_site_rules"})
+        )
 
     def test_every_select_the_widget_renders_opts_out_of_the_enhancer(self):
         html = self._html()

@@ -1,9 +1,11 @@
+import functools
 import json
 import os
 import re
 import runpy
 import shlex
 import socket
+import subprocess
 import sys
 import time
 import tomllib
@@ -115,7 +117,7 @@ namespace = Collection("forward_netbox")
 namespace.configure(
     {
         "forward_netbox": {
-            "netbox_ver": os.environ.get("NETBOX_VER", "v4.7.4"),
+            "netbox_ver": os.environ.get("NETBOX_VER", "v4.8.0-beta1"),
             "project_name": os.environ.get(
                 "FORWARD_NETBOX_DOCKER_PROJECT",
                 "forward-netbox",
@@ -183,7 +185,8 @@ def _compose_project_context(context, project_name):
 def manage_py(context, command, **kwargs):
     return docker_compose(
         context,
-        f'exec -T netbox bash -lc "cd /opt/netbox/netbox && python manage.py {command}"',
+        "exec -T netbox bash -lc "
+        + shlex.quote(f"cd /opt/netbox/netbox && python manage.py {command}"),
         **kwargs,
     )
 
@@ -721,8 +724,12 @@ def release(
 
 @task(name="harness-test")
 def harness_test(context):
+    # Many tests make temporary folders and do not remove them; run in a scratch folder that
+    # is removed afterwards, so they cannot fill the system temporary folder.
+    python = shlex.quote(sys.executable)
     context.run(
-        f"{shlex.quote(sys.executable)} -m unittest discover -s scripts/tests -p 'test_*.py'"
+        f"{python} scripts/scratch_run.py -- "
+        f"{python} -m unittest discover -s scripts/tests -p 'test_*.py'"
     )
 
 
@@ -1077,8 +1084,12 @@ def ui_test(context):
 
 @task
 def package(context):
+    epoch = subprocess.check_output(
+        ["git", "show", "-s", "--format=%ct", "HEAD"], cwd=REPO_ROOT, text=True
+    ).strip()
     context.run(
-        f"{shlex.quote(sys.executable)} scripts/build_reproducible_distribution.py"
+        f"{shlex.quote(sys.executable)} scripts/build_reproducible_distribution.py "
+        f"--epoch {shlex.quote(epoch)}"
     )
 
 
@@ -1322,9 +1333,9 @@ def artifact_test(context):
     version, wheel = _release_artifact_inputs()
     sbom_path = _prepare_sbom_output(version)
     netbox_version = str(context.forward_netbox.netbox_ver or "").strip()
-    if netbox_version != "v4.7.4":
+    if netbox_version != "v4.8.0-beta1":
         raise Exit(
-            "Release artifact validation requires NETBOX_VER=v4.7.4.",
+            "Release artifact validation requires NETBOX_VER=v4.8.0-beta1.",
             code=2,
         )
 
@@ -1369,11 +1380,10 @@ def artifact_test(context):
             "'requires-python = \">=3.14,<3.15\"' "
             "'dependencies = [' "
             f"'  \"forward-netbox=={version}\",' "
-            # netbox-dlm 0.10.x is the one optional plugin installed on NetBox
-            # 4.7. The other four each cap at a max_version in the 4.6 series,
-            # so none of them is in the artifact and naming them would put
-            # components in the SBOM that the image does not contain.
-            "'  \"netbox-dlm==0.10.1\",' "
+            # netbox-routing is the one optional plugin installed on NetBox 4.8;
+            # the others cap below it, so naming them would put components in
+            # the SBOM that the image does not contain.
+            "'  \"netbox-routing==0.5.1\",' "
             "']' "
             "> /tmp/netbox-runtime-pyproject.toml",
             "UV_CACHE_DIR=/tmp/uv-cache uv tool run --isolated "
@@ -1447,9 +1457,9 @@ def artifact_upgrade_test(context, from_version=None, from_netbox_ver=None):
     """
     version, wheel = _release_artifact_inputs()
     netbox_version = str(context.forward_netbox.netbox_ver or "").strip()
-    if netbox_version != "v4.7.4":
+    if netbox_version != "v4.8.0-beta1":
         raise Exit(
-            "Release artifact validation requires NETBOX_VER=v4.7.4.",
+            "Release artifact validation requires NETBOX_VER=v4.8.0-beta1.",
             code=2,
         )
     # `invoke ci` runs this through its pre-list, which cannot pass arguments, so
@@ -1716,37 +1726,56 @@ def validation_org_query_audit(
 ):
     flags = []
     if source_name:
-        flags.append(f'--source-name "{source_name}"')
+        flags.append(f"--source-name {shlex.quote(source_name)}")
     if url:
-        flags.append(f'--url "{url}"')
+        flags.append(f"--url {shlex.quote(url)}")
     if username:
-        flags.append(f'--username "{username}"')
+        flags.append(f"--username {shlex.quote(username)}")
     if password:
-        flags.append(f'--password "{password}"')
+        flags.append(f"--password {shlex.quote(password)}")
     if network_id:
-        flags.append(f'--network-id "{network_id}"')
+        flags.append(f"--network-id {shlex.quote(network_id)}")
     if repository:
-        flags.append(f'--repository "{repository}"')
+        flags.append(f"--repository {shlex.quote(repository)}")
     if directory:
-        flags.append(f'--directory "{directory}"')
+        flags.append(f"--directory {shlex.quote(directory)}")
     if commit_message:
-        flags.append(f'--commit-message "{commit_message}"')
+        flags.append(f"--commit-message {shlex.quote(commit_message)}")
     if repair:
         flags.append("--repair")
     if fail_on_gap:
         flags.append("--fail-on-gap")
     if output_json:
-        flags.append(f'--output-json "{output_json}"')
+        flags.append(f"--output-json {shlex.quote(output_json)}")
     manage_py(context, f"forward_validation_org_query_audit {' '.join(flags)}")
+
+
+ORG_AUDIT_CREDENTIAL_VARIABLES = (
+    "FORWARD_VALIDATION_USERNAME",
+    "FORWARD_VALIDATION_PASSWORD",
+    "FORWARD_VALIDATION_NETWORK_ID",
+)
+
+
+def org_audit_credentials(env, *, release_mode):
+    """Whether the org-query audit can run. Without credentials a release cut fails: an
+    audit that returns success without running proves nothing."""
+    present = all(env.get(name) for name in ORG_AUDIT_CREDENTIAL_VARIABLES)
+    if not present and release_mode:
+        raise Exit(
+            "the org-query audit needs "
+            + ", ".join(ORG_AUDIT_CREDENTIAL_VARIABLES)
+            + " in a release cut; it will not report success without running",
+            code=1,
+        )
+    return present
 
 
 @task(name="validation-org-query-audit-ci")
 def validation_org_query_audit_ci(context):
     """Run the validation-org query audit when the required credentials exist."""
-    if not (
-        os.getenv("FORWARD_VALIDATION_USERNAME")
-        and os.getenv("FORWARD_VALIDATION_PASSWORD")
-        and os.getenv("FORWARD_VALIDATION_NETWORK_ID")
+    if not org_audit_credentials(
+        os.environ, release_mode=os.environ.get("FORWARD_NETBOX_RELEASE_GATE") == "1"
     ):
         return
     validation_org_query_audit.body(
@@ -2240,3 +2269,26 @@ def ci_quick(context):
 )
 def ci(context):
     """Run the local CI-equivalent validation flow."""
+
+
+def _mark_leg(name, body):
+    """Print where a leg's output starts and ends, so the release evidence is read from
+    each leg's own text and never from another leg's."""
+
+    @functools.wraps(body)
+    def marked(context, *args, **kwargs):
+        print(f"::leg:: {name} begin", flush=True)
+        status = 0
+        try:
+            return body(context, *args, **kwargs)
+        except BaseException:
+            status = 1
+            raise
+        finally:
+            print(f"\n::leg:: {name} end rc={status}", flush=True)
+
+    return marked
+
+
+for _leg in ci.pre:
+    _leg.body = _mark_leg(_leg.name, _leg.body)

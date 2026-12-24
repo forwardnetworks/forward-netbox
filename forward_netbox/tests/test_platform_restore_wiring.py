@@ -29,6 +29,7 @@ from django.utils import timezone
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.platform_restore import PlatformRestoreRefused
 from forward_netbox.utilities.platform_restore import preview_platform_restore
 from forward_netbox.utilities.platform_restore import REFUSED_GREW_SINCE_PREVIEW
@@ -49,6 +50,7 @@ class PlatformRestoreWiringFixture(TestCase):
             username="plat-wiring-admin", password="TestPassword123!", email="a@b.c"
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="plat-wire-src",
             type="saas",
             url="https://forward.example.com",
@@ -452,8 +454,8 @@ class PlatformRestoreBundleTest(PlatformRestoreWiringFixture):
         return payload["scope_reconciliation"]["platform_restore"]
 
     def test_the_bundle_carries_the_cards_figures_under_the_cards_labels(self):
-        from forward_netbox.views import PLATFORM_RESTORE_CARD
-        from forward_netbox.views import PLATFORM_RESTORE_FIGURES
+        from forward_netbox.utilities.operator_payloads import PLATFORM_RESTORE_CARD
+        from forward_netbox.utilities.operator_payloads import PLATFORM_RESTORE_FIGURES
 
         self.blanked_device("edge-1")
         self.blanked_device("edge-2")

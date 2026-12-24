@@ -33,12 +33,14 @@ from forward_netbox.models import ForwardSync
 from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
 from forward_netbox.utilities.merge import ACCEPTED_MERGE_FAILURES_KEY
 from forward_netbox.utilities.merge import merge_branch
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class AcceptedMergeFailureTest(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="accept-owner")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="accept-src",
             type="saas",
             url="https://fwd.app",
@@ -142,7 +144,7 @@ class AcceptedMergeFailureTest(TestCase):
         # Nothing automatic may reach it. This is the whole safety argument.
         import inspect
 
-        from forward_netbox.utilities.ingestion_merge import sync_merge_ingestion
+        from forward_netbox.utilities.merge_flow import sync_merge_ingestion
 
         signature = inspect.signature(sync_merge_ingestion)
         self.assertIs(signature.parameters["accept_reported_failures"].default, False)
@@ -166,6 +168,7 @@ class AcceptFailuresUiTest(TestCase):
         self.user.save()
         self.client.force_login(self.user)
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="accept-ui-src",
             type="saas",
             url="https://fwd.app",
@@ -244,6 +247,7 @@ class StalledMergeHealthMessageTest(TestCase):
 
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="stalled-health-src",
             type="saas",
             url="https://fwd.app",

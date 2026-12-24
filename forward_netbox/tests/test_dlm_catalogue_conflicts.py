@@ -30,6 +30,7 @@ from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.utilities.sync import ForwardSyncRunner
 from forward_netbox.utilities.sync_primitives import UNIQUE_LOOKUP_CACHE_FIELD_SETS
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 # netbox-dlm 0.10.0 runs on NetBox 4.7, so these are exercised here again. The
 # guard stays: a runtime without the plugin skips rather than fails, and that
@@ -101,6 +102,7 @@ class DLMCatalogueConflictBehaviourTest(TestCase):
 
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="dlm-conflict-src",
             type="saas",
             url="https://fwd.app",

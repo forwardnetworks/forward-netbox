@@ -17,6 +17,7 @@ from django.urls import reverse
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.bundle_ui_figures import scope_figures
 from forward_netbox.views import _bundle_safe_report
 from forward_netbox.views import _site_rules_card
@@ -107,6 +108,7 @@ class BundleTest(SimpleTestCase):
 class PageTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="card-src",
             type="saas",
             url="https://fwd.app",

@@ -14,6 +14,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardVirtualParentClaim
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.ownership import OwnershipConflictError
 from forward_netbox.utilities.vsys_parent import link_vsys_parents
 from forward_netbox.utilities.vsys_parent import PARENT_DEVICE_CF
@@ -22,6 +23,7 @@ from forward_netbox.utilities.vsys_parent import PARENT_DEVICE_CF
 class VsysParentTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="vsys-source",
             type="saas",
             url="https://fwd.app",
@@ -153,6 +155,7 @@ class VsysParentTest(TestCase):
 
     def test_multi_source_claims_use_last_claim_removal(self):
         source_b = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="vsys-source-b",
             type="saas",
             url="https://fwd.app",

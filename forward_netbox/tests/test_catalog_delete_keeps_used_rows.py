@@ -16,6 +16,7 @@ from django.test import TestCase
 from forward_netbox.exceptions import ForwardDependencySkipError
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.sync import ForwardSyncRunner
 from forward_netbox.utilities.sync_core_models import delete_dcim_platform
 
@@ -23,6 +24,7 @@ from forward_netbox.utilities.sync_core_models import delete_dcim_platform
 class CatalogDeleteKeepsUsedRowsTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="catalog-src",
             type="saas",
             url="https://fwd.app",

@@ -18,6 +18,7 @@ from forward_netbox.api.serializers import ForwardSyncSerializer
 from forward_netbox.api.views import ForwardSyncViewSet
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.stale_row_cleanup import STALE_ROW_CLEANUP_MODELS
 from forward_netbox.utilities.sync_facade import apply_new_sync_primary_ip_defaults
 from forward_netbox.utilities.sync_facade import button_job_extra_permissions
@@ -38,6 +39,7 @@ def grant(user, model, *actions):
 class ButtonJobPermissionFixture(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="perm-src",
             type="saas",
             url="https://forward.example.com",

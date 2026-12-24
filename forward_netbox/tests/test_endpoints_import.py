@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.query_registry import _default_query_parameters
 from forward_netbox.utilities.query_registry import _read_query
 
@@ -185,6 +186,7 @@ class EndpointFormRenderTest(TestCase):
 
     def test_existing_sources_preserve_endpoint_include_scope_off(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="existing-source",
             url="https://forward.example.invalid",
             parameters={
@@ -202,6 +204,7 @@ class EndpointFormRenderTest(TestCase):
 
     def test_missing_endpoint_scope_setting_fails_closed(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="default-scope-source",
             url="https://forward.example.invalid",
             parameters={
@@ -1010,6 +1013,7 @@ class ScopeEndpointsAllowlistTest(TestCase):
         from forward_netbox.models import ForwardSource
 
         return ForwardSource(
+            tenant=default_tenant(),
             name="allowlist-src",
             type="saas",
             url="https://fwd.app",

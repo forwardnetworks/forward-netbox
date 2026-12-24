@@ -22,11 +22,13 @@ from forward_netbox.models import ForwardPreservedDeviceTagAssignment
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardVirtualParentClaim
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class OwnershipMigrationTest(TestCase):
     def test_initialization_rejects_reserved_scope_tag_slug(self):
         ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="migration-reserved-scope-source",
             type="saas",
             url="https://fwd.app",
@@ -51,6 +53,7 @@ class OwnershipMigrationTest(TestCase):
 
     def test_initialization_registers_control_tags_without_inventing_claims(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="migration-source",
             type="saas",
             url="https://fwd.app",
@@ -142,6 +145,7 @@ class OwnershipMigrationTest(TestCase):
 
     def test_2_6_normalization_preserves_budget_and_removes_obsolete_controls(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="migration-2-6-source",
             type="saas",
             url="https://fwd.app",

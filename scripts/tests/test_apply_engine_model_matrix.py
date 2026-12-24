@@ -10,7 +10,7 @@ DOC_PATH = (
 )
 APPLY_ENGINE_PATH = (
     Path(__file__).resolve().parents[2]
-    / "forward_netbox/utilities/apply_engine_decision.py"
+    / "forward_netbox/utilities/apply_engine_tables.py"
 )
 
 

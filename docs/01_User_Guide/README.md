@@ -4,9 +4,16 @@ Install the plugin package, enable the required plugins, run the migrations, and
 
 ## Requirements
 
-- NetBox `4.7.x` (`4.6.x` and earlier are not supported by this release; stay
-  on the `2.9.x` line for those). Tested and validated on `4.7.0`.
-- `netboxlabs-netbox-branching` `1.2.x`. Tested on `1.2.0`.
+26.12.0 runs on two NetBox releases, each with its own `netbox-branching`:
+
+| NetBox | `netboxlabs-netbox-branching` |
+| --- | --- |
+| `4.8.0-beta1` (a pre-release) | `1.3.0b1` (a pre-release) |
+| `4.7.4` | `1.2.3` |
+
+- On NetBox 4.8, pin `netboxlabs-netbox-branching==1.3.0b1` in the same install
+  command. `pip` does not choose a pre-release while a `1.2.x` release also
+  satisfies the plugin's range, and the plugin refuses to start on 4.8 with `1.2`.
 - PostgreSQL `15+` and Redis `6+`, which NetBox `4.7` requires. These are the
   part of the upgrade that installing a newer plugin does not fix, so check
   them first.
@@ -14,27 +21,19 @@ Install the plugin package, enable the required plugins, run the migrations, and
 
 ### Which line to run
 
-The two versions move together and cannot be mixed: `netbox-branching` `1.2`
-requires NetBox `4.7`, and `1.1` cannot run on it. There is no configuration
-that spans both.
-
 | You run | Use | Notes |
 | --- | --- | --- |
 | NetBox `4.6.x` | forward-netbox `2.9.x` | Maintained. All optional integrations available. |
-| NetBox `4.7.x` | forward-netbox `3.0.x` | No optional integrations yet - see below. |
+| NetBox `4.7.x` | forward-netbox `26.12.0` | Tested on `4.7.4`. |
+| NetBox `4.8.0-beta1` | forward-netbox `26.12.0` | Tested, not a stable runtime. |
 
-### Optional integrations are unavailable on 4.7
+### Optional integrations
 
-`netbox-dlm`, `netbox-cisco-aci`, `netbox-peering-manager`, `netbox-routing`
-and `netbox-validity` each declare a `max_version` in the `4.6` series, and
-NetBox refuses to start with a plugin outside its declared range. They cannot
-be installed on `4.7` at all, so on this release the CVE and software-lifecycle
-tab, the ACI models, peering, routing and the Validity config-backup
-integration are not available.
-
-Nothing about those integrations was removed - the code, models and sync paths
-are all still here and report an absent plugin honestly. If you depend on any
-of them, stay on the `2.9.x` line until the plugin you need raises its ceiling.
+On NetBox 4.7, `netbox-dlm`, `netbox-routing`, `netbox-peering-manager` and
+`netbox-validity` install and run. On 4.8 only `netbox-routing` does: the other
+three declare a maximum of `4.7.99`, and NetBox refuses to start with a plugin
+outside its range. `netbox-cisco-aci` declares a maximum in the 4.6 series and
+runs on neither. The plugin reports an absent plugin as absent.
 
 ## Package Installation
 
@@ -86,13 +85,14 @@ migrations, e.g. netbox-dlm `0.2.0+`; older builds need
 
 ## Release Compatibility
 
-The `3.0.19` release requires NetBox `4.7.x` (tested on `4.7.4`) and `netbox-branching` `1.2.x` (tested on `1.2.3`). Expand for the published release history and release notes.
+The `26.12.0` release candidate is tested on NetBox `4.8.0-beta1` with `netbox-branching` `1.3.0b1` (a pre-release), and on NetBox `4.7.4` with `netbox-branching` `1.2.3`. Expand for the published release history and candidate notes.
 
 <details>
 <summary>Release compatibility history</summary>
 
 | Plugin Release | NetBox Version | Status |
 | --- | --- | --- |
+| `v26.12.0` | tested on NetBox `4.8.0-beta1` with `netbox-branching` `1.3.0b1` (a pre-release) and NetBox `4.7.4` with `netbox-branching` `1.2.3` | Release candidate; VMware hosts, clusters and virtual machines sync (recorded row shapes), Kubernetes pods are never written as NetBox devices (pod devices and pod-link interfaces are skipped; pod devices an earlier sync made are kept, not removed: list them with `/dcim/interfaces/?name=node_port` (every device listed is a pod) or, per container image, `/dcim/devices/?device_type=<image device type>` (a cluster-prefix search also lists nodes) and delete them by hand if wanted), opt-in Kubernetes nodes and clusters sync (run Publish Bundled Queries after upgrading), site-move fixes, complete-result fetches and VLAN range guards. Tenant scoping of the sync: every source needs a tenant (run `forward_tenant_backfill`); the REST field for the Forward base URL is `forward_url`; running a sync needs `run_forwardsync` (see the upgrade guide). NetBox 4.7.4 was verified only by a manual full test suite run, without the upgrade, package or UI checks; the automated release checks cover NetBox 4.8 only. |
 | `v3.0.19` | NetBox `4.7.x` supported, tested on `4.7.4`; needs netbox-branching `1.2.x`, tested on `1.2.3` | Current release; Site rules tag dropdown works in NetBox, Predict status on Forward 26.11, browser UAT release gate |
 | `v3.0.18` | NetBox `4.7.x` supported, tested on `4.7.4`; needs netbox-branching `1.2.x`, tested on `1.2.3` | Superseded by `v3.0.19`; WITHDRAWN, never use it (the tag dropdown did not load Forward tags; PyPI and GitHub releases removed); Site mapping rules as an editable table with Forward tag and NetBox site pickers |
 | `v3.0.17` | NetBox `4.7.x` supported, tested on `4.7.4`; needs netbox-branching `1.2.x`, tested on `1.2.3` | Superseded by `v3.0.18`; Site mapping rules: map Forward locations or tags to NetBox sites from the source settings |

@@ -11,6 +11,7 @@ from rest_framework.test import force_authenticate
 from forward_netbox.api.views import ForwardSourceViewSet
 from forward_netbox.exceptions import ForwardSyncError
 from forward_netbox.models import ForwardSource
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class AvailableLocationsTest(TestCase):
@@ -20,6 +21,7 @@ class AvailableLocationsTest(TestCase):
             username="loc_admin", password="TestPassword123!", email="a@example.com"
         )
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="loc-source",
             type="saas",
             url="https://forward.example.test",

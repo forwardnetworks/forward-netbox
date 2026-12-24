@@ -15,11 +15,13 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.utilities.change_explainability import change_explainability_summary
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class FullCountsTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="cx-source",
             type="saas",
             url="https://forward.example.com",

@@ -29,6 +29,7 @@ from forward_netbox.models import ForwardDeviceTagClaim
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.utilities.scope_reconciliation import compute_scope_reconciliation
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 def _fake_fetcher(device_map_rows=None, *, error=None):
@@ -74,6 +75,7 @@ class ScopeReconciliationSiteAwareTest(TestCase):
         self.dt = DeviceType.objects.create(manufacturer=mfr, model="dt-s", slug="dt-s")
         self.role = DeviceRole.objects.create(name="RoleS", slug="role-s")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="site-aware-source",
             type="saas",
             url="https://fwd.app",

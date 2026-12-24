@@ -29,6 +29,7 @@ from django.test import TestCase
 
 from forward_netbox.exceptions import ForwardDependencySkipError
 from forward_netbox.utilities.sync_reporting import record_issue
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class SkipCarriesTheNetboxPkTest(SimpleTestCase):
@@ -81,7 +82,9 @@ class _Recorded(TestCase):
         from forward_netbox.models import ForwardSync
 
         source = ForwardSource.objects.create(
-            name="skip-identity-source", url="https://fwd.example.invalid"
+            tenant=default_tenant(),
+            name="skip-identity-source",
+            url="https://fwd.example.invalid",
         )
         sync = ForwardSync.objects.create(name="skip-identity-sync", source=source)
         return ForwardIngestion.objects.create(sync=sync)

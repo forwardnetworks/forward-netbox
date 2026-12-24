@@ -7,6 +7,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.query_binding_resolution import (
     builtin_query_repository_sync_summary,
 )
@@ -531,6 +532,7 @@ class ValidationOrgQueryAuditTest(TestCase):
 
     def test_command_uses_existing_source_without_copying_or_printing_it(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="private-validation-source",
             type="saas",
             url="https://fwd.app",
@@ -567,6 +569,7 @@ class ValidationOrgQueryAuditTest(TestCase):
     def test_command_requires_explicit_selection_for_multiple_sources(self):
         for index in range(2):
             ForwardSource.objects.create(
+                tenant=default_tenant(),
                 name=f"private-validation-source-{index}",
                 type="saas",
                 url="https://fwd.app",

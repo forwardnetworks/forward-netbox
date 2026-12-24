@@ -42,7 +42,23 @@ class ValidateSbomTest(unittest.TestCase):
         )
 
         self.assertGreaterEqual(result["component_count"], 20)
-        self.assertEqual(result["netbox_version"], "4.7.4")
+        self.assertEqual(result["netbox_version"], "4.8.0-beta1")
+
+    def test_requires_what_the_development_image_installs(self):
+        required = validate_sbom.REQUIRED_COMPONENTS
+        self.assertIn("netbox-routing", required)
+        for absent in ("netbox-dlm", "netbox-validity", "netbox-peering-manager"):
+            self.assertNotIn(absent, required)
+        root = Path(__file__).resolve().parents[2]
+        self.assertIn("netbox-routing", (root / "development/Dockerfile").read_text())
+        self.assertIn(
+            f"netbox-routing=={required['netbox-routing']}",
+            (root / "constraints.txt").read_text(),
+        )
+        self.assertIn(
+            f"netbox-routing=={required['netbox-routing']}",
+            (root / "tasks.py").read_text(),
+        )
 
     def test_rejects_runtime_version_mismatch(self):
         components = self._components()

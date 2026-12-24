@@ -25,6 +25,7 @@ from forward_netbox.utilities.run_size_anomaly import MIN_CHANGES
 from forward_netbox.utilities.run_size_guard import decide_run_size_hold
 from forward_netbox.utilities.run_size_guard import hold_record
 from forward_netbox.utilities.run_size_guard import record_hold
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 SITE = "dcim.site"
 
@@ -43,6 +44,7 @@ class RecordingLogger:
 class GuardTestBase(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="guard-source",
             type="saas",
             url="https://forward.example.com",

@@ -33,6 +33,7 @@ from forward_netbox.models import ForwardChangeCriterion
 from forward_netbox.models import ForwardChangeDevice
 from forward_netbox.models import ForwardChangeReview
 from forward_netbox.models import ForwardSource
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 User = get_user_model()
 
@@ -64,6 +65,7 @@ class ChangeFixture(TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name=f"act-{uuid4().hex[:8]}",
             type="saas",
             url="https://fwd.app",

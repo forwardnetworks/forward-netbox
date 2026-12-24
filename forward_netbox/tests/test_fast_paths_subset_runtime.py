@@ -14,6 +14,8 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
+from .validated_runtime_fixture import validated_runtime
+
 from forward_netbox.utilities.validated_runtime import OPTIONAL_PLUGIN_APP_DISTRIBUTIONS
 from forward_netbox.utilities.validated_runtime import plugin_runtime_mismatch
 from forward_netbox.utilities.validated_runtime import REQUIRED_PLUGIN_APPS
@@ -32,6 +34,13 @@ def _validated_versions(apps):
 
 
 class PluginRuntimeRuleTest(SimpleTestCase):
+
+    def setUp(self):
+        super().setUp()
+        runtime = validated_runtime()
+        runtime.__enter__()
+        self.addCleanup(runtime.__exit__, None, None, None)
+
     def test_every_optional_plugin_absent_is_supported(self):
         self.assertIsNone(plugin_runtime_mismatch(REQUIRED_PLUGIN_APPS, {}))
 
@@ -93,6 +102,12 @@ class PluginRuntimeRuleTest(SimpleTestCase):
 class GatesUseTheRuleTest(SimpleTestCase):
     """Each gate enables on a subset runtime and refuses an extra plugin."""
 
+    def setUp(self):
+        super().setUp()
+        runtime = validated_runtime()
+        runtime.__enter__()
+        self.addCleanup(runtime.__exit__, None, None, None)
+
     def _gates(self, plugins):
         from forward_netbox.utilities.apply_engine_decision import (
             _copy_sql_runtime_supported,
@@ -129,6 +144,13 @@ class GatesUseTheRuleTest(SimpleTestCase):
 
 
 class AbsentPluginHazardsTest(SimpleTestCase):
+
+    def setUp(self):
+        super().setUp()
+        runtime = validated_runtime()
+        runtime.__enter__()
+        self.addCleanup(runtime.__exit__, None, None, None)
+
     def test_an_uninstalled_model_resolves_to_none_not_lookuperror(self):
         from forward_netbox.utilities.fast_baseline import _installed_model
         from forward_netbox.utilities.fast_baseline import _target_models

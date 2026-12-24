@@ -4,6 +4,7 @@ from forward_netbox.choices import ForwardSyncStatusChoices
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.post_sync import current_post_sync_snapshot
 from forward_netbox.utilities.post_sync import StalePostSyncSnapshotError
 
@@ -11,6 +12,7 @@ from forward_netbox.utilities.post_sync import StalePostSyncSnapshotError
 class PostSyncSnapshotTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="post-sync-source",
             type="saas",
             url="https://fwd.app",

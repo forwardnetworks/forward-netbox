@@ -21,6 +21,7 @@ from django.test import TransactionTestCase
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.sync_facade import enqueue_preview_schedule
 from forward_netbox.utilities.sync_facade import enqueue_validation_job
 
@@ -31,6 +32,7 @@ def _make_sync(name):
     from django.contrib.auth import get_user_model
 
     source = ForwardSource.objects.create(
+        tenant=default_tenant(),
         name=f"{name}-src",
         type="saas",
         url="https://fwd.app",
@@ -965,7 +967,7 @@ class ValidationRunRetentionTest(TestCase):
             ForwardValidationRun.objects.create(sync=self.sync).pk for _i in range(7)
         ]
         with patch(
-            "forward_netbox.choices.forward_plugin_settings",
+            "forward_netbox.ports.choices.forward_plugin_settings",
             return_value={"validation_run_retention": 5},
         ):
             _trim_validation_runs(self.sync)
@@ -984,10 +986,13 @@ class ValidationRunRetentionTest(TestCase):
         for _i in range(3):
             ForwardValidationRun.objects.create(sync=self.sync)
         with patch(
-            "forward_netbox.choices.forward_plugin_settings",
+            "forward_netbox.ports.choices.forward_plugin_settings",
             return_value={"validation_run_retention": 0},
-        ):
+        ) as settings:
             _trim_validation_runs(self.sync)
+        # The patch must reach the function: without it the default retention (100)
+        # would keep all three runs too, and the test would pass for the wrong reason.
+        settings.assert_called_once_with()
         self.assertEqual(ForwardValidationRun.objects.filter(sync=self.sync).count(), 3)
 
 

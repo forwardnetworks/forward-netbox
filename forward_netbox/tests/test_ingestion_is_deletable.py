@@ -20,6 +20,7 @@ from forward_netbox.models import ForwardIngestionIssue
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardWorkloadState
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.bulk_merge import protecting_relations
 from forward_netbox.views import _ingestion_delete_refusal_detail
 
@@ -62,7 +63,11 @@ class NothingHoldsAnIngestionByProtectTest(TestCase):
 class OnlyTheTwoTemporaryRefusalsRemainTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
-            name="deletable-src", type="saas", url="https://fwd.app", status="ready"
+            tenant=default_tenant(),
+            name="deletable-src",
+            type="saas",
+            url="https://fwd.app",
+            status="ready",
         )
         self.sync = ForwardSync.objects.create(name="deletable-sync", source=source)
 

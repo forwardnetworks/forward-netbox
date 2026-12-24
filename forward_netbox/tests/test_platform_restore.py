@@ -23,6 +23,7 @@ from virtualization.models import VirtualMachine
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.platform_restore import HOLD_CHANGED_SINCE
 from forward_netbox.utilities.platform_restore import HOLD_PLATFORM_GONE
 from forward_netbox.utilities.platform_restore import plan_platform_restore
@@ -36,6 +37,7 @@ from forward_netbox.utilities.platform_restore import restore_platforms
 class PlatformRestoreTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="plat-src",
             type="saas",
             url="https://forward.example.com",

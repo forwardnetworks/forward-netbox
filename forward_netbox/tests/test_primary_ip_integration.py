@@ -8,6 +8,7 @@ import uuid
 from unittest.mock import Mock
 from unittest.mock import patch
 
+from core.models import ObjectChange
 from dcim.models import Device
 from dcim.models import DeviceRole
 from dcim.models import DeviceType
@@ -29,6 +30,7 @@ from forward_netbox.models import ForwardDeviceIdentity
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_ipaddress
 from forward_netbox.utilities.merge import merge_branch
 from forward_netbox.utilities.primary_ip import apply_primary_ip_from_mgmt_tags
@@ -72,6 +74,7 @@ class PrimaryIpFromMgmtTagIntegrationTest(TransactionTestCase):
         )
 
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="primary-ip-source",
             type="saas",
             url="https://fwd.app",
@@ -394,6 +397,19 @@ class PrimaryIpFromMgmtTagIntegrationTest(TransactionTestCase):
         update_ocs = [c for c in ocs if c.action == "update"]
         self.assertTrue(update_ocs, "device change was not an update")
         self.assertEqual(update_ocs[-1].postchange_data.get("primary_ip4"), self.ip.pk)
+
+    def test_the_step_logs_its_branch_rows_under_the_runs_request_id(self):
+        executor = self._executor({"r1": ["Mgmt_Vl211"]})
+        branch = provision_branch(user=self.user)
+        request_id = uuid.uuid4()
+
+        updated = apply_primary_ip_from_mgmt_tags(
+            executor, branch, snapshot_id="snap-1", request_id=request_id
+        )
+        self.assertEqual(updated, 1)
+
+        rows = ObjectChange.objects.using(branch.connection_name)
+        self.assertEqual(set(rows.values_list("request_id", flat=True)), {request_id})
 
     def test_no_mgmt_tag_is_a_noop(self):
         branch = provision_branch(user=self.user, name="Primary IP NoOp")

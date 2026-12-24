@@ -18,10 +18,11 @@ from django.utils import timezone
 from forward_netbox.models import ForwardDeviceAbsence
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
+from forward_netbox.utilities.absence_quarantine import DEFAULT_PRUNE_ABSENCE_HOURS
+from forward_netbox.utilities.absence_quarantine import DEFAULT_PRUNE_ABSENCE_RUNS
 from forward_netbox.utilities.scope_reconciliation import absence_quarantine_thresholds
 from forward_netbox.utilities.scope_reconciliation import compute_scope_reconciliation
-from forward_netbox.utilities.scope_reconciliation import DEFAULT_PRUNE_ABSENCE_HOURS
-from forward_netbox.utilities.scope_reconciliation import DEFAULT_PRUNE_ABSENCE_RUNS
 from forward_netbox.utilities.scope_reconciliation import partition_quarantined_orphans
 from forward_netbox.utilities.scope_reconciliation import prune_orphan_devices
 from forward_netbox.utilities.scope_reconciliation import record_device_absence
@@ -32,6 +33,7 @@ from forward_netbox.utilities.scope_reconciliation import ScopeShrinkGuardError
 class AbsenceQuarantineTestBase(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="quarantine-src",
             type="saas",
             url="https://fwd.app",

@@ -17,10 +17,10 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from extras.models import CustomField
 from extras.models import Tag
-from tenancy.models import Tenant
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_device
 from forward_netbox.utilities.sync import ForwardSyncRunner
 from forward_netbox.utilities.sync_device import apply_dcim_device
@@ -42,6 +42,7 @@ class DeviceFieldsTheSyncOwnsTest(TestCase):
             name="role-a", slug="role-a", color="9e9e9e"
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="own-src",
             type="saas",
             url="https://fwd.app",
@@ -59,7 +60,8 @@ class DeviceFieldsTheSyncOwnsTest(TestCase):
         self.rack = Rack.objects.create(
             name="rack-1", site=self.site, location=self.location
         )
-        self.tenant = Tenant.objects.create(name="tenant-a", slug="tenant-a")
+        # A device of another tenant is not this sync's, so it is the source's.
+        self.tenant = default_tenant()
         field = CustomField.objects.create(name="owner_note", type="text")
         field.object_types.set([ObjectType.objects.get_for_model(Device)])
         self.tag = Tag.objects.create(

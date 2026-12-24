@@ -10,13 +10,12 @@ from django.test import TestCase
 from forward_sdk._sync.services._generated.network_maps import NetworkMapsService
 from forward_sdk.errors import ForwardAuthError
 from forward_sdk.errors import ForwardPermissionError
-from forward_sdk.models import Disp2NetworkMapDirectories
-from forward_sdk.models import Disp2NetworkMapList
 
 from forward_netbox.exceptions import ForwardConnectivityError
 from forward_netbox.exceptions import ForwardLicenseTierError
 from forward_netbox.models import ForwardSource
 from forward_netbox.template_content import ForwardSiteNetworkMapsPanel
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities import forward_api_impl
 from forward_netbox.utilities.crypto import encrypt_secret
 from forward_netbox.utilities.forward_api import ForwardClient
@@ -27,12 +26,12 @@ from forward_netbox.utilities.network_maps import site_network_maps
 
 
 def _listed(*rows):
-    """The list response, built by the SDK's own model from Forward's JSON."""
-    return Disp2NetworkMapList.model_validate({"maps": list(rows)})
+    """The list response as forward-sdk 26.12 returns it: Forward's JSON, as a dict."""
+    return {"maps": list(rows)}
 
 
 def _folders(*directories):
-    return Disp2NetworkMapDirectories.model_validate({"directories": list(directories)})
+    return {"directories": list(directories)}
 
 
 def _refused():
@@ -44,8 +43,23 @@ def _refused():
     )
 
 
+# Each test of this class gets its own in-process cache. The suite runs in
+# parallel processes over one shared Redis cache, and another class asks for the
+# same network's maps: through Redis one class read the other's cached answer,
+# and clearing Redis here emptied it under the other class.
+_PRIVATE_CACHE = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "forward-netbox-get-network-maps-test",
+    }
+}
+
+
 class GetNetworkMapsTest(UnitTestCase):
     def setUp(self):
+        private_cache = override_settings(CACHES=_PRIVATE_CACHE)
+        private_cache.enable()
+        self.addCleanup(private_cache.disable)
         shared_cache = forward_api_impl._shared_read_cache()
         if hasattr(shared_cache, "clear"):
             shared_cache.clear()
@@ -248,6 +262,7 @@ class SiteNetworkMapsPanelTest(TestCase):
         self.viewer = user_model.objects.create_user("maps-viewer")
         self.site = Site.objects.create(name="Branch 12", slug="branch-12")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="maps-src",
             type="saas",
             url="https://fwd.app",

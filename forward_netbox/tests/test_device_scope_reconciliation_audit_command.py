@@ -19,6 +19,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardPreservedDeviceTagAssignment
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.ownership import reconcile_sync_scope_tag_claims
 
 
@@ -42,6 +43,7 @@ class ForwardDeviceScopeReconciliationAuditCommandTest(TestCase):
         self.addCleanup(patcher.stop)
 
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="recon-source",
             type="saas",
             url="https://fwd.app",
@@ -289,6 +291,7 @@ class ForwardDeviceScopeReconciliationAuditCommandTest(TestCase):
         self._make_devices("dev-live", "dev-shared")
         self._claim_scope("dev-shared")
         other_source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="other-recon-source",
             type="saas",
             url="https://fwd.app",
@@ -605,6 +608,7 @@ class OutOfScopeAbsenceClassificationTest(TestCase):
         self.addCleanup(patcher.stop)
 
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="absence-source",
             type="saas",
             url="https://fwd.app",
@@ -794,6 +798,7 @@ class UntaggedDeviceOwnershipSplitTest(TestCase):
         self.addCleanup(patcher.stop)
 
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="untagged-source",
             type="saas",
             url="https://fwd.app",

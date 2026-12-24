@@ -9,7 +9,7 @@ from unittest.mock import patch
 from django.test import TestCase
 from rq.timeouts import JobTimeoutException
 
-from forward_netbox.views import _compare_rows_by_model
+from forward_netbox.utilities.dependency_preview import _compare_rows_by_model
 
 
 def _boom(sync, model_string, rows):

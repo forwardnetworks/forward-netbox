@@ -19,6 +19,7 @@ from ipam.models import VRF
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_interface
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_ipaddress
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_macaddress
@@ -48,6 +49,7 @@ class BulkAdapterParityTest(TestCase):
 
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="parity-source",
             type="saas",
             url="https://fwd.app",

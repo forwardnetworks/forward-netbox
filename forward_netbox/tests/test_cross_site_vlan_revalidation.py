@@ -23,6 +23,7 @@ from forward_netbox.models import ForwardDeviceIdentity
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.apply_engine_bulk import bulk_orm_apply_device
 from forward_netbox.utilities.interface_vlan_audit import audit_interface_untagged_vlans
 from forward_netbox.utilities.interface_vlan_audit import (
@@ -152,6 +153,7 @@ class DeviceApplyPathsRevalidateTest(_Fixture):
 
     def _sync(self, *, manages_interfaces):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="vlan-src",
             type="saas",
             url="https://fwd.app",
@@ -255,7 +257,11 @@ class AuditOwnedOnlyTest(_Fixture):
         someone_elses = self._device("dev-2")
         self._interface(someone_elses, "eth1", self.old_site_vlan)
         source = ForwardSource.objects.create(
-            name="audit-src", type="saas", url="https://fwd.app", status="ready"
+            tenant=default_tenant(),
+            name="audit-src",
+            type="saas",
+            url="https://fwd.app",
+            status="ready",
         )
         sync = ForwardSync.objects.create(name="audit-sync", source=source)
         ForwardDeviceIdentity.objects.create(

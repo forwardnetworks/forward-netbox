@@ -18,11 +18,13 @@ from django.test import TestCase
 from forward_netbox.forms import _sync_row_busy
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class _Base(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="lj-src",
             type="saas",
             url="https://fwd.app",

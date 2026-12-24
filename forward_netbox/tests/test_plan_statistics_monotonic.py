@@ -13,8 +13,8 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from forward_netbox.utilities.branch_budget import BranchPlanItem
-from forward_netbox.utilities.branch_lifecycle import initialize_plan_statistics
 from forward_netbox.utilities.logging import SyncLogging
+from forward_netbox.utilities.plan_item_apply import initialize_plan_statistics
 
 
 def _plan_item(index, model_string, estimated_changes):

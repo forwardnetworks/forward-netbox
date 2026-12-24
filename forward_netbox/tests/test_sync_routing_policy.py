@@ -24,6 +24,7 @@ from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.drift_comparison import compare_model_rows
 from forward_netbox.utilities.sync import ForwardSyncRunner
 from forward_netbox.utilities.sync_routing_policy import (
@@ -190,6 +191,7 @@ class RouteMapLinkNamesTest(SimpleTestCase):
 class RoutingPolicyAdapterTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="pol-source",
             type="saas",
             url="https://forward.example.com",
@@ -583,7 +585,7 @@ class RoutingPolicyAdapterTest(TestCase):
         # the shared definition because each runner had a private index.
         from types import SimpleNamespace
 
-        from forward_netbox.utilities.branch_lifecycle import (
+        from forward_netbox.utilities.plan_item_apply import (
             _routing_policy_link_index,
         )
 
@@ -715,6 +717,7 @@ class AcceptanceRunFindingsTest(TestCase):
 
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="pol2-source",
             type="saas",
             url="https://forward.example.com",

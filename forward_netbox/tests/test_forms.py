@@ -20,6 +20,7 @@ from forward_netbox.forms import ForwardSyncForm
 from forward_netbox.models import ForwardNQEMap
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.crypto import decrypt_secret
 from forward_netbox.utilities.crypto import is_encrypted
 from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
@@ -45,6 +46,7 @@ BGP_DISABLED_PLUGIN_CONFIG["forward_netbox"]["enable_bgp_sync"] = False
 class ForwardSourceFormTest(TestCase):
     def _base_form_data(self):
         return {
+            "tenant": default_tenant().pk,
             "name": "source-1",
             "type": ForwardSourceDeploymentChoices.SAAS,
             "username": "user@example.com",
@@ -56,7 +58,7 @@ class ForwardSourceFormTest(TestCase):
         }
 
     @patch(
-        "forward_netbox.models.get_networks",
+        "forward_netbox.utilities.forward_api.get_networks",
         return_value=[{"id": "test-network"}],
     )
     def test_plaintext_form_credential_validates_then_persists_encrypted(
@@ -113,7 +115,7 @@ class ForwardSourceFormTest(TestCase):
         )
 
     @patch(
-        "forward_netbox.models.get_networks",
+        "forward_netbox.utilities.forward_api.get_networks",
         return_value=[{"id": "test-network"}],
     )
     def test_config_backup_folder_and_unmanaged_survive_a_save(self, _get_networks):
@@ -131,7 +133,7 @@ class ForwardSourceFormTest(TestCase):
         self.assertIs(source.parameters["config_backup_include_unmanaged"], True)
 
     @patch(
-        "forward_netbox.models.get_networks",
+        "forward_netbox.utilities.forward_api.get_networks",
         return_value=[{"id": "test-network"}],
     )
     def test_a_blank_config_backup_folder_is_the_default(self, _get_networks):
@@ -212,6 +214,7 @@ class ForwardSourceFormTest(TestCase):
 
     def test_saved_source_form_uses_source_id_without_credentials_in_query(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="saved-source-widgets",
             type="saas",
             url="https://forward.example.test",
@@ -259,6 +262,7 @@ class ForwardSourceFormTest(TestCase):
 class ForwardSyncFormTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-1",
             type=ForwardSourceDeploymentChoices.SAAS,
             url="https://fwd.app",
@@ -561,6 +565,7 @@ class ForwardSyncFormTest(TestCase):
     def test_source_form_persists_nqe_page_size(self, _mock_validate_connection):
         form = ForwardSourceForm(
             data={
+                "tenant": default_tenant().pk,
                 "name": "source-2",
                 "type": ForwardSourceDeploymentChoices.SAAS,
                 "username": "user@example.com",
@@ -589,6 +594,7 @@ class ForwardSyncFormTest(TestCase):
     def test_source_form_persists_nqe_async_settings(self, _mock_validate_connection):
         form = ForwardSourceForm(
             data={
+                "tenant": default_tenant().pk,
                 "name": "source-async",
                 "type": ForwardSourceDeploymentChoices.SAAS,
                 "username": "user@example.com",
@@ -616,6 +622,7 @@ class ForwardSyncFormTest(TestCase):
     ):
         form = ForwardSourceForm(
             data={
+                "tenant": default_tenant().pk,
                 "name": "source-saas-default-rpm",
                 "type": ForwardSourceDeploymentChoices.SAAS,
                 "username": "user@example.com",
@@ -635,6 +642,7 @@ class ForwardSyncFormTest(TestCase):
     def test_source_form_persists_device_tag_scope(self, _mock_validate_connection):
         form = ForwardSourceForm(
             data={
+                "tenant": default_tenant().pk,
                 "name": "source-3",
                 "type": ForwardSourceDeploymentChoices.SAAS,
                 "username": "user@example.com",
@@ -669,6 +677,7 @@ class ForwardSyncFormTest(TestCase):
     ):
         form = ForwardSourceForm(
             data={
+                "tenant": default_tenant().pk,
                 "name": "source-4",
                 "type": ForwardSourceDeploymentChoices.SAAS,
                 "username": "user@example.com",
@@ -695,6 +704,7 @@ class ForwardSyncFormTest(TestCase):
         payload = QueryDict("", mutable=True)
         payload.update(
             {
+                "tenant": str(default_tenant().pk),
                 "name": "source-5",
                 "type": ForwardSourceDeploymentChoices.SAAS,
                 "username": "user@example.com",
@@ -722,6 +732,7 @@ class ForwardSyncFormTest(TestCase):
     ):
         form = ForwardSourceForm(
             data={
+                "tenant": default_tenant().pk,
                 "name": "source-6",
                 "type": ForwardSourceDeploymentChoices.SAAS,
                 "username": "user@example.com",
@@ -751,6 +762,7 @@ class ForwardSyncFormTest(TestCase):
     ):
         form = ForwardSourceForm(
             data={
+                "tenant": default_tenant().pk,
                 "name": "source-diagnostics-toggle",
                 "type": ForwardSourceDeploymentChoices.SAAS,
                 "username": "user@example.com",
@@ -771,6 +783,7 @@ class ForwardSyncFormTest(TestCase):
 class ForwardNQEMapFormTest(TestCase):
     def test_repository_path_uses_forward_query_selector(self):
         ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-1",
             type="saas",
             url="https://fwd.app",
@@ -959,6 +972,7 @@ class ForwardNQEMapFormTest(TestCase):
 class ForwardNQEMapBulkEditFormTest(TestCase):
     def test_bulk_edit_form_uses_forward_folder_selector(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-1",
             type="saas",
             url="https://fwd.app",
@@ -1022,6 +1036,7 @@ class ForwardNQEMapBulkEditFormTest(TestCase):
             query='select {name: "device-1"}',
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-1",
             type="saas",
             url="https://fwd.app",
@@ -1086,6 +1101,7 @@ class ForwardNQEMapBulkEditFormTest(TestCase):
 
     def test_bulk_edit_publish_requires_org_repository(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-1",
             type="saas",
             url="https://fwd.app",
@@ -1184,6 +1200,7 @@ class OverlayMarkerFormTest(TestCase):
 
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="omf-src",
             type="saas",
             url="https://fwd.app",

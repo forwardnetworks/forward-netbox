@@ -16,12 +16,14 @@ from netbox_branching.models import ChangeDiff
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.change_explainability import change_explainability_summary
 
 
 class ChangeLogCountsTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="cl-source",
             type="saas",
             url="https://forward.example.com",
@@ -129,6 +131,7 @@ class ChangeLogCountsTest(TestCase):
 class BranchPathStillWinsTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="bw-source",
             type="saas",
             url="https://forward.example.com",

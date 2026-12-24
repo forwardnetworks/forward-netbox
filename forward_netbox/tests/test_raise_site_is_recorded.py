@@ -249,5 +249,5 @@ class TheTracebackIsVisibleWithoutAShellTest(SimpleTestCase):
 
         from forward_netbox import jobs
 
-        source = inspect.getsource(jobs.sync_forwardsync)
+        source = inspect.getsource(jobs._sync_forwardsync_work)
         self.assertIn("safe_save_job_data(job, sync, exc=exc)", source)

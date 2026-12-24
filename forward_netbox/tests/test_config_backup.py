@@ -34,6 +34,8 @@ from django.test import SimpleTestCase
 from django.test import TestCase
 from extras.models import CustomField
 
+from .validated_runtime_fixture import OPTIONAL_PLUGINS_ABSENT_SKIP_REASON
+from .validated_runtime_fixture import runs_on_validated_netbox
 from forward_netbox.exceptions import ForwardSyncError
 from forward_netbox.utilities.config_backup import _classify_remote_failure
 from forward_netbox.utilities.config_backup import _remote_connection
@@ -43,6 +45,7 @@ from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.utilities.config_backup import CONFIG_BACKUP_PAGE_SIZE
 from forward_netbox.utilities.config_backup import run_config_backup
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class _FakeClient:
@@ -117,6 +120,7 @@ class ConfigBackupTest(TestCase):
         )
         user = get_user_model().objects.create_user(username="config-backup-owner")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="config-backup-source",
             type="saas",
             url="https://fwd.app",
@@ -641,6 +645,7 @@ class ValidityReadsWhatWeWriteTest(TestCase):
 
         user = get_user_model().objects.create_user(username="validity-owner")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="validity-source",
             type="saas",
             url="https://fwd.app",
@@ -1035,6 +1040,7 @@ class ConfigBackupOverHttpTest(TestCase):
             parameters={"username": self.USERNAME, "password": password},
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="http-backup-source",
             type="saas",
             url="https://fwd.app",
@@ -1254,6 +1260,8 @@ class ValidityRoundTripCannotSkipSilentlyTest(SimpleTestCase):
         )
         if not pinned:
             self.skipTest("netbox-validity is not a pinned integration")
+        if not runs_on_validated_netbox():
+            self.skipTest(OPTIONAL_PLUGINS_ABSENT_SKIP_REASON)
         self.assertTrue(
             django_apps.is_installed("validity"),
             "netbox-validity is pinned in constraints.txt but not installed in "

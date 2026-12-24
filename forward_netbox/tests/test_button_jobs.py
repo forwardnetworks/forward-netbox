@@ -13,6 +13,7 @@ from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.sync_facade import BUTTON_JOB_SPECS
 from forward_netbox.utilities.sync_facade import enqueue_button_job
 from forward_netbox.utilities.sync_facade import JobAlreadyActive
@@ -22,6 +23,7 @@ class ButtonJobEnqueueTest(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="button-src",
             type="saas",
             url="https://fwd.app",
@@ -165,6 +167,7 @@ class ButtonJobAPIActionTest(TestCase):
             username="btn_plain", password="TestPassword123!"
         )
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="btn-api-src",
             type="saas",
             url="https://fwd.app",
@@ -263,6 +266,7 @@ class ButtonJobRunnerParityTest(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="runner-src",
             type="saas",
             url="https://fwd.app",
@@ -340,6 +344,8 @@ class ButtonJobRunnerParityTest(TestCase):
         "remove_stale_device_rows": "_remove_stale_device_rows_work",
         "preview_platform_restore": "_preview_platform_restore_work",
         "restore_platforms": "_restore_platforms_work",
+        "site_move_preview": "_site_move_preview_work",
+        "site_move_remove_vlans": "_site_move_remove_vlans_work",
         "config_backup": "_run_forward_config_backup_work",
         "recover_stuck_sync": "_recover_stuck_sync_work",
         "tag_delete_eligible_ipam": "_tag_delete_eligible_ipam_work",

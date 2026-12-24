@@ -14,6 +14,8 @@ from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
+from forward_netbox.utilities import tenant_scope
 from forward_netbox.utilities.sync import ForwardSyncRunner
 from forward_netbox.utilities.sync_routing_impl import BGP_PEER_POLICY_FIELDS
 from forward_netbox.utilities.sync_routing_policy import record_policy_variant_holders
@@ -25,6 +27,7 @@ class BgpPeerPolicyLinksTest(TestCase):
         if not apps.is_installed("netbox_routing"):
             self.skipTest("netbox-routing optional plugin is not installed")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="pol-source",
             type="saas",
             url="https://fwd.app",
@@ -36,6 +39,8 @@ class BgpPeerPolicyLinksTest(TestCase):
             source=source,
             parameters={"snapshot_id": "latestProcessed"},
         )
+        # Rows made here stand for rows an earlier run wrote, so they carry the tenant.
+        self.enterContext(tenant_scope.active(self.sync))
         site = Site.objects.create(name="Pol Site", slug="pol-site")
         manufacturer = Manufacturer.objects.create(name="Pol Mfr", slug="pol-mfr")
         device_type = DeviceType.objects.create(

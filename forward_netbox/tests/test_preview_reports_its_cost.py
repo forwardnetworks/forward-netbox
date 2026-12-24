@@ -249,7 +249,7 @@ class TheQueryMeterActuallyMeasuresTest(TestCase):
         from django.db import connection
         from django.test import override_settings
 
-        from forward_netbox.views import _QueryMeter
+        from forward_netbox.utilities.dependency_preview import _QueryMeter
 
         meter = _QueryMeter()
         with override_settings(DEBUG=False):
@@ -262,7 +262,7 @@ class TheQueryMeterActuallyMeasuresTest(TestCase):
     def test_it_counts_nothing_when_nothing_runs(self):
         from django.db import connection
 
-        from forward_netbox.views import _QueryMeter
+        from forward_netbox.utilities.dependency_preview import _QueryMeter
 
         meter = _QueryMeter()
         with connection.execute_wrapper(meter):
@@ -275,7 +275,7 @@ class TheQueryMeterActuallyMeasuresTest(TestCase):
         # comparison it measured.
         from django.db import connection
 
-        from forward_netbox.views import _QueryMeter
+        from forward_netbox.utilities.dependency_preview import _QueryMeter
 
         Site.objects.create(name="Counter Site", slug="counter-site")
         meter = _QueryMeter()
@@ -290,7 +290,7 @@ class TheQueryMeterActuallyMeasuresTest(TestCase):
     def test_it_times_the_queries_it_counts(self):
         from django.db import connection
 
-        from forward_netbox.views import _QueryMeter
+        from forward_netbox.utilities.dependency_preview import _QueryMeter
 
         meter = _QueryMeter()
         with connection.execute_wrapper(meter):
@@ -304,7 +304,7 @@ class TheQueryMeterActuallyMeasuresTest(TestCase):
         # elapsed time for work that never ran would be worse than silent.
         from django.db import connection
 
-        from forward_netbox.views import _QueryMeter
+        from forward_netbox.utilities.dependency_preview import _QueryMeter
 
         meter = _QueryMeter()
         with connection.execute_wrapper(meter):
@@ -325,7 +325,7 @@ class TheQueryMeterActuallyMeasuresTest(TestCase):
         from django.db import connection
         from django.db import transaction
 
-        from forward_netbox.views import _QueryMeter
+        from forward_netbox.utilities.dependency_preview import _QueryMeter
 
         meter = _QueryMeter()
         # The failing statement aborts the surrounding transaction, so it runs

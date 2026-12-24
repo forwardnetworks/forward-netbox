@@ -44,6 +44,7 @@ from forward_netbox.models import ForwardIngestionIssue
 from forward_netbox.models import ForwardOwnershipReconciliation
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.stuck_recovery import _completed_mark
 from forward_netbox.utilities.stuck_recovery import _terminal_mark
 from forward_netbox.utilities.sync_facade import enqueue_preview_schedule
@@ -56,6 +57,7 @@ class ForwardJobsTest(TestCase):
         self.addCleanup(current_request.set, None)
         self.user = get_user_model().objects.create_user(username="sync-jobs-owner")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-jobs",
             type="saas",
             url="https://fwd.app",
@@ -162,7 +164,7 @@ class ForwardJobsTest(TestCase):
         with (
             patch.object(ForwardSource, "get_client", return_value=client),
             patch(
-                "forward_netbox.views._dependency_dry_run_payload",
+                "forward_netbox.utilities.dependency_preview._dependency_dry_run_payload",
                 side_effect=RuntimeError("preview failed"),
             ),
             self.assertRaisesRegex(RuntimeError, "preview failed"),
@@ -401,7 +403,7 @@ class ForwardJobsTest(TestCase):
 
         with (
             patch(
-                "forward_netbox.utilities.ingestion_merge.latest_processed_catchup_decision",
+                "forward_netbox.utilities.merge_flow.latest_processed_catchup_decision",
                 return_value=decision,
             ) as catchup,
             patch.object(ForwardSync, "enqueue_sync_job", return_value=Mock(pk=992)),
@@ -1446,6 +1448,7 @@ class JobTerminationConcurrencyTest(TransactionTestCase):
             username="job-termination-owner"
         )
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="job-termination-source",
             type="saas",
             url="https://fwd.app",
@@ -1819,7 +1822,7 @@ class JobTerminationConcurrencyTest(TransactionTestCase):
 
     def test_outer_transaction_enqueue_cannot_dispatch_after_sync_delete(self):
         from forward_netbox.utilities.job_liveness import _rq_job_is_active
-        from forward_netbox.signals import acquire_job_schedule_transaction_lock
+        from forward_netbox.delete_guards import acquire_job_schedule_transaction_lock
 
         job_persisted = threading.Event()
         release_creator_commit = threading.Event()
@@ -1871,7 +1874,7 @@ class JobTerminationConcurrencyTest(TransactionTestCase):
         creator.start()
         self.assertTrue(job_persisted.wait(timeout=10))
         with patch(
-            "forward_netbox.signals.acquire_job_schedule_transaction_lock",
+            "forward_netbox.delete_guards.acquire_job_schedule_transaction_lock",
             side_effect=observed_delete_guard,
         ):
             deleter.start()

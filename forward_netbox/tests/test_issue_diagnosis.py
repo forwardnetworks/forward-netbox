@@ -19,6 +19,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from forward_netbox.utilities.diagnostics import structured_failure_diagnosis
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class _Diag:
@@ -140,7 +141,9 @@ class SyncPhaseDiagnosisTest(TestCase):
         )
 
         source = ForwardSource.objects.create(
-            name="diagnosis-source", url="https://fwd.example.invalid"
+            tenant=default_tenant(),
+            name="diagnosis-source",
+            url="https://fwd.example.invalid",
         )
         sync = ForwardSync.objects.create(name="diagnosis-sync", source=source)
         return ForwardIngestion.objects.create(sync=sync)
@@ -251,7 +254,9 @@ class CallerComposedMessageTest(TestCase):
         )
 
         source = ForwardSource.objects.create(
-            name="caller-message-source", url="https://fwd.example.invalid"
+            tenant=default_tenant(),
+            name="caller-message-source",
+            url="https://fwd.example.invalid",
         )
         sync = ForwardSync.objects.create(name="caller-message-sync", source=source)
         return ForwardIngestion.objects.create(sync=sync)
@@ -409,7 +414,9 @@ class TerminalSyncFailureDiagnosisTest(TestCase):
         )
 
         source = ForwardSource.objects.create(
-            name="terminal-source", url="https://fwd.example.invalid"
+            tenant=default_tenant(),
+            name="terminal-source",
+            url="https://fwd.example.invalid",
         )
         sync = ForwardSync.objects.create(name="terminal-sync", source=source)
         ingestion = ForwardIngestion.objects.create(sync=sync)
@@ -454,6 +461,7 @@ class BlockingIssueSurfaceTest(TestCase):
         from forward_netbox.models import ForwardSync
 
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="blk-src",
             type="saas",
             url="https://fwd.app",

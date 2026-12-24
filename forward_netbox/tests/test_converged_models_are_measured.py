@@ -138,8 +138,8 @@ class TheCaptureIsOptInTest(SimpleTestCase):
     def test_the_preview_is_the_caller_that_opts_in(self):
         import inspect
 
-        from forward_netbox import views
+        from forward_netbox.utilities import dependency_preview
 
-        source = inspect.getsource(views._dependency_dry_run_payload)
+        source = inspect.getsource(dependency_preview._dependency_dry_run_payload)
         self.assertIn("capture_comparison_rows=True", source)
         self.assertIn("fetcher.comparison_rows_by_model", source)

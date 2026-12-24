@@ -194,8 +194,25 @@ jobs:
         run: |
           python -m pip install --require-hashes \
             --requirement requirements-release.txt
-          python scripts/build_reproducible_distribution.py
+          # The epoch is the one the signed attestation names, never the tagged
+          # commit's time, so the build does not depend on the commit it
+          # runs at.
+          version="${GITHUB_REF_NAME#v}"
+          epoch="$(python scripts/release_epoch.py --version "${version}")"
+          python scripts/build_reproducible_distribution.py --epoch "${epoch}"
           python -m twine check dist/*
+      - name: Verify the signed release attestation
+        # Runs beside the final-tree authorization check, never instead of it.
+        # The public key comes from a repository variable outside the tagged
+        # tree; an unset variable fails this step (the checker refuses an empty
+        # key).
+        env:
+          # yamllint disable-line rule:line-length
+          FORWARD_NETBOX_ATTESTATION_PUBLIC_KEY: ${{ vars.FORWARD_NETBOX_ATTESTATION_PUBLIC_KEY }}
+        run: |
+          python scripts/check_release_attestation.py \
+            --version "${GITHUB_REF_NAME#v}" \
+            --commit "${GITHUB_REF_NAME}"
       - name: Validate installed wheel on exact runtime
         run: python -m invoke artifact-test
       - name: Upload distribution artifacts

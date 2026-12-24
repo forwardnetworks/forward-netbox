@@ -16,6 +16,10 @@ import yaml
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import gate_surface  # noqa: E402
+
 FORBIDDEN_TRACKED_DEVELOPMENT_ENV_FILES = {
     "development/.env",
     "development/env/redis.env",
@@ -61,6 +65,8 @@ AGENTS_ENTRYPOINT_MAX_LINES = 120
 KNOWLEDGE_FRESHNESS_DAYS = {
     "docs/00_Project_Knowledge/harness-engineering-alignment.md": 90,
     "docs/00_Project_Knowledge/quality-score.md": 90,
+    "docs/00_Project_Knowledge/release-playbook.md": 90,
+    "docs/00_Project_Knowledge/validation-matrix.md": 90,
 }
 EXPECTED_NETBOX_HEALTHCHECK = "curl -f http://localhost:8000/login/ || exit 1"
 EXPECTED_HARNESS_DEPENDENCY_COMMAND = (
@@ -184,7 +190,6 @@ REQUIRED_TEXT = {
         "Entropy control",
     ],
     "docs/00_Project_Knowledge/release-playbook.md": [
-        "GitHub CI",
         "PyPI",
         "twine",
         "invoke harness-test",
@@ -342,6 +347,10 @@ def _check_retired_runtime_paths(failures: list[str]) -> None:
             )
 
 
+class GitReadError(RuntimeError):
+    """A git read failed. It is never the same as an empty answer."""
+
+
 def _git_names(*args: str) -> list[str]:
     try:
         result = subprocess.run(
@@ -351,8 +360,8 @@ def _git_names(*args: str) -> list[str]:
             capture_output=True,
             text=True,
         )
-    except subprocess.CalledProcessError:
-        return []
+    except subprocess.CalledProcessError as exc:
+        raise GitReadError(f"git {' '.join(args)} failed ({exc.returncode})") from exc
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
@@ -378,19 +387,30 @@ def _github_changed_files() -> list[str]:
     except (OSError, json.JSONDecodeError):
         return []
 
+    errors: list[str] = []
+
+    def attempt(*args: str) -> list[str]:
+        # A strategy that cannot read git falls through to the next one; if none
+        # produced a file list and any failed, that is an error, not "no changes".
+        try:
+            return _git_names(*args)
+        except GitReadError as exc:
+            errors.append(str(exc))
+            return []
+
     pull_request = event.get("pull_request") or {}
     if pull_request:
         base_sha = pull_request.get("base", {}).get("sha")
         head_sha = pull_request.get("head", {}).get("sha")
         if base_sha and head_sha:
-            changed_files = _git_names("diff", "--name-only", base_sha, head_sha)
+            changed_files = attempt("diff", "--name-only", base_sha, head_sha)
             if changed_files:
                 return changed_files
 
     before_sha = event.get("before")
     after_sha = event.get("after")
     if before_sha and after_sha and not _is_zero_sha(before_sha):
-        changed_files = _git_names("diff", "--name-only", before_sha, after_sha)
+        changed_files = attempt("diff", "--name-only", before_sha, after_sha)
         if changed_files:
             return changed_files
 
@@ -399,8 +419,14 @@ def _github_changed_files() -> list[str]:
         return changed_files
 
     if after_sha:
-        return _git_names("diff-tree", "--no-commit-id", "--name-only", "-r", after_sha)
+        changed_files = attempt(
+            "diff-tree", "--no-commit-id", "--name-only", "-r", after_sha
+        )
+        if changed_files:
+            return changed_files
 
+    if errors:
+        raise GitReadError("; ".join(errors))
     return []
 
 
@@ -477,7 +503,13 @@ def _check_per_commit_plan_lifecycle(failures: list[str], base: str) -> None:
     Validating every commit this way guarantees the push passes regardless of how
     GitHub computes the diff — and catches it before pushing (no failed-CI email).
     """
-    shas = _git_names("rev-list", f"{base}..HEAD")
+    try:
+        shas = _git_names("rev-list", f"{base}..HEAD")
+    except GitReadError:
+        failures.append(
+            f"cannot read the base ref {base}; fetch it so the per-commit plan check can run"
+        )
+        return
     for sha in shas:
         files = _commit_files(sha)
         high_risk = [path for path in files if _is_high_risk_path(path)]
@@ -486,6 +518,35 @@ def _check_per_commit_plan_lifecycle(failures: list[str], base: str) -> None:
                 f"commit {sha[:10]} changes high-risk paths without a plan file in "
                 f"the same commit: {', '.join(high_risk[:6])}"
             )
+
+
+def _check_gate_surface(failures: list[str], base: str) -> None:
+    """Each commit in base..HEAD that edits a gate file edits only that and its companions,
+    and the declared legs and journeys on the base are all still declared."""
+    try:
+        for sha in _git_names("rev-list", f"{base}..HEAD"):
+            failures.extend(gate_surface.check_isolated(_commit_files(sha)))
+        # The change that first introduces the gate surface has nothing it could remove.
+        # Only a base with neither file counts; one that has either is compared as usual.
+        if not _git_names(
+            "ls-tree",
+            "--name-only",
+            base,
+            "--",
+            "scripts/release-legs.json",
+            "scripts/gate_surface.py",
+        ):
+            return
+        base_declared = json.loads(
+            gate_surface.expected_from_base(
+                base, "scripts/release-legs.json", REPO_ROOT
+            )
+        )
+    except (GitReadError, RuntimeError, ValueError) as exc:
+        failures.append(f"the gate surface cannot be checked against {base}: {exc}")
+        return
+    current = json.loads((REPO_ROOT / "scripts/release-legs.json").read_text())
+    failures.extend(gate_surface.check_not_removed(base_declared, current))
 
 
 # A gate in the tag-triggered publish workflow can only fail after an immutable
@@ -905,25 +966,38 @@ def _check_release_anchor_tracks_current_release(failures: list[str]) -> None:
 #            first 4.7 release, declares `min_version = "4.7.0"` and cannot
 #            load on the default from side
 TESTED_RUNTIME_PIN_FILES = {
+    # 4.6.99 and 4.7.99 are the ceilings the optional plugins declare, quoted in a comment.
+    "development/Dockerfile": frozenset({"4.6.99", "4.7.99"}),
     "development/docker-compose.yml": frozenset(),
     "scripts/validate_installed_artifact.py": frozenset(),
-    "scripts/validate_sbom.py": frozenset(),
+    # The SBOM names the component by the package version NetBox reports: 4.8.0, no suffix.
+    "scripts/validate_sbom.py": frozenset({"4.8.0"}),
     "scripts/check_release_authorization.py": frozenset(),
     "tasks.py": frozenset({"4.6.5", "4.6.6", "4.7.0"}),
 }
 
 
-def _tested_netbox_version() -> str | None:
-    """Read the declared tested runtime, or None if it cannot be found."""
+def runtime_tag(version: str, prerelease: str = "") -> str:
+    """The image tag a runtime is spelled with: `v4.8.0-beta1`, or `v4.8.0` when stable."""
+    return f"v{version}" + (f"-{prerelease}" if prerelease else "")
+
+
+def _tested_runtime_value(name: str) -> str | None:
     path = REPO_ROOT / "scripts/tested_runtime.py"
     if not path.exists():
         return None
     match = re.search(
-        r'^TESTED_NETBOX_VERSION = "(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"$',
+        rf'^{name} = "(?P<value>[^"]*)"$',
         path.read_text(encoding="utf-8"),
         re.MULTILINE,
     )
-    return match.group("version") if match else None
+    return match.group("value") if match else None
+
+
+def _tested_netbox_version() -> str | None:
+    """Read the declared tested runtime, or None if it cannot be found."""
+    value = _tested_runtime_value("TESTED_NETBOX_VERSION")
+    return value if value and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value) else None
 
 
 def _check_tested_runtime_pins_agree(failures: list[str]) -> None:
@@ -946,9 +1020,14 @@ def _check_tested_runtime_pins_agree(failures: list[str]) -> None:
             "tested-on pins have something to agree with"
         )
         return
+    prerelease = _tested_runtime_value("TESTED_NETBOX_PRERELEASE") or ""
+    declared_full = declared + (f"-{prerelease}" if prerelease else "")
 
-    # Plain `4.6.8` or `v4.6.8`, and the regex-escaped `4\.6\.8`.
-    pattern = re.compile(r"v?(?P<version>[0-9]+(?:\\?\.)[0-9]+(?:\\?\.)[0-9]+)")
+    # Plain `4.6.8` or `v4.6.8`, the regex-escaped `4\.6\.8`, and a pre-release suffix.
+    pattern = re.compile(
+        r"v?(?P<version>[0-9]+(?:\\?\.)[0-9]+(?:\\?\.)[0-9]+)"
+        r"(?P<pre>-(?:a|b|rc|alpha|beta)[0-9]+)?"
+    )
     for relative, allowed in sorted(TESTED_RUNTIME_PIN_FILES.items()):
         path = REPO_ROOT / relative
         if not path.exists():
@@ -962,15 +1041,113 @@ def _check_tested_runtime_pins_agree(failures: list[str]) -> None:
             version = match.group("version").replace("\\", "")
             if not version.startswith("4."):
                 continue
-            if version == declared or version in allowed:
+            spelled = version + (match.group("pre") or "")
+            if spelled == declared_full or version in allowed:
                 continue
-            seen.add(version)
+            seen.add(spelled)
         for version in sorted(seen):
             failures.append(
                 f"{relative} mentions NetBox {version} but the tested runtime is "
-                f"{declared}: update the pin, or record it in "
+                f"{declared_full}: update the pin, or record it in "
                 "TESTED_RUNTIME_PIN_FILES if it is a historical fact"
             )
+
+
+def _check_branching_pins_agree(failures: list[str]) -> None:
+    """Every netbox-branching pin names the version `tested_runtime` declares."""
+    declared = _tested_runtime_value("TESTED_BRANCHING_VERSION")
+    if not declared:
+        failures.append(
+            "scripts/tested_runtime.py must declare TESTED_BRANCHING_VERSION so the "
+            "Branching pins have something to agree with"
+        )
+        return
+    pattern = re.compile(
+        r"(?:netboxlabs-netbox-branching(?:\"\s*:\s*\"|==)|Branching\s+|branching[ _]version\W{1,6}!=\s*)"
+        r"(?P<version>[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+)?)"
+    )
+    for relative in BRANCHING_PIN_FILES:
+        path = REPO_ROOT / relative
+        if not path.exists():
+            failures.append(f"{relative} pins Branching but does not exist")
+            continue
+        text = path.read_text(encoding="utf-8")
+        spelled = {m.group("version") for m in pattern.finditer(text)}
+        spelled |= {
+            m.group("version")
+            for m in re.finditer(
+                r"branching \{branching_version\} != required "
+                r"(?P<version>[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+)?)",
+                text,
+            )
+        }
+        for version in sorted(spelled - {declared}):
+            failures.append(
+                f"{relative} pins netbox-branching {version} but the tested runtime "
+                f"is {declared}"
+            )
+
+
+BRANCHING_PIN_FILES = (
+    "constraints.txt",
+    "scripts/validate_installed_artifact.py",
+    "scripts/validate_sbom.py",
+    "scripts/check_release_authorization.py",
+)
+
+
+def _check_readme_runtime_claim(failures: list[str]) -> None:
+    """The README says the current release is TESTED on the declared runtime, never that it supports it.
+
+    Only the current release's own claims are read: the `Requires` line, the candidate
+    paragraph and the current table row. Earlier releases keep the series they shipped on.
+    """
+    path = REPO_ROOT / "README.md"
+    declared = _tested_netbox_version()
+    if not path.exists() or declared is None:
+        return
+    prerelease = _tested_runtime_value("TESTED_NETBOX_PRERELEASE") or ""
+    declared_full = declared + (f"-{prerelease}" if prerelease else "")
+    series = ".".join(declared.split(".")[:2])
+    # A second declared runtime is named beside the first by its exact version, and no other.
+    second = _tested_runtime_value("TESTED_NETBOX_4_7_VERSION")
+    text = path.read_text(encoding="utf-8")
+    claims = []
+    for label, pattern in (
+        ("Requires line", r"^- \*\*Requires:\*\*.*$"),
+        ("release candidate paragraph", r"^The `[0-9.]+` release candidate .*$"),
+        ("current release row", r"^\| `v26[0-9.]*` \|.*$"),
+    ):
+        match = re.search(pattern, text, re.MULTILINE)
+        if match is None:
+            failures.append(f"README.md has no {label} naming the tested runtime")
+            continue
+        claims.append((label, match.group(0)))
+    for label, claim in claims:
+        # any 4.x spelling, and whatever version follows the word NetBox
+        part = r"[0-9]+(?:\.(?:x|[0-9]+))?"
+        named = set(re.findall(rf"(?<![0-9.])4\.{part}", claim))
+        named |= set(re.findall(rf"\bNetBox\s+`?v?([0-9]+\.{part})", claim))
+        for other in sorted(named):
+            # "4.8" names a series; "4.8.0" and "4.8.x" name a version in one
+            of = other if other.count(".") == 1 else other.rsplit(".", 1)[0]
+            if of != series and other != second:
+                failures.append(
+                    f"README.md {label} names NetBox {other}, not the tested {series}"
+                    + (f" or {second}" if second else "")
+                )
+        if second and not re.search(rf"\b{re.escape(second)}\b", claim):
+            failures.append(f"README.md {label} must name the tested NetBox {second}")
+        if prerelease:
+            if declared_full not in claim:
+                failures.append(
+                    f"README.md {label} must say it is tested on NetBox {declared_full}"
+                )
+            if re.search(r"\bsupports?\b|\bsupported\b", claim, re.IGNORECASE):
+                failures.append(
+                    f"README.md {label} says supported for the pre-release "
+                    f"{declared_full}; say tested on"
+                )
 
 
 def _documentation_bridge_rule():
@@ -1128,6 +1305,52 @@ def _check_standard_release_tag_flow(failures: list[str]) -> None:
             failures.append(f"retired release controller remains: {fragment}")
 
 
+# Release documents describe the release machinery; these name machinery that was removed
+# (the provenance retry, the empty workflow wait, the CI and CodeQL statuses the gate no
+# longer waits for). A document that still describes them has gone stale.
+RELEASE_DOCUMENTS = (
+    "docs/00_Project_Knowledge/release-playbook.md",
+    "docs/00_Project_Knowledge/validation-matrix.md",
+)
+STALE_RELEASE_PHRASES = (
+    "wait_for_required_workflows",
+    "provenance retry",
+    "exact CI/CodeQL workflows",
+    "both CodeQL analyses",
+    "CI/CodeQL statuses are required",
+)
+NETBOX_VERSION_IN_DOCS_RE = re.compile(r"NetBox\s+`?(\d+\.\d+\.\d+)`?")
+
+
+def check_stale_release_docs(failures: list[str], root: Path | None = None) -> None:
+    """Release documents must not describe removed machinery or an untested runtime."""
+    root = root or REPO_ROOT
+    tested = _tested_netbox_version()
+    for relative_path in RELEASE_DOCUMENTS:
+        path = root / relative_path
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for phrase in STALE_RELEASE_PHRASES:
+            if phrase in text:
+                failures.append(
+                    f"{relative_path} describes removed machinery: {phrase}"
+                )
+        for version in sorted(set(NETBOX_VERSION_IN_DOCS_RE.findall(text))):
+            if tested and version != tested:
+                failures.append(
+                    f"{relative_path} names NetBox {version}, not the tested {tested}"
+                )
+
+
+def _check_git_dependent(failures: list[str], check) -> None:
+    """Run a check that reads git; a failed read is a failure, never an empty result."""
+    try:
+        check(failures)
+    except GitReadError as exc:
+        failures.append(f"{check.__name__} could not read git: {exc}")
+
+
 def main() -> int:
     import argparse
 
@@ -1161,23 +1384,27 @@ def main() -> int:
 
     _check_plan_directory(failures, "docs/03_Plans/active")
     _check_plan_directory(failures, "docs/03_Plans/completed")
-    _check_plan_lifecycle(failures)
+    _check_git_dependent(failures, _check_plan_lifecycle)
     _check_tested_runtime_pins_agree(failures)
+    _check_branching_pins_agree(failures)
+    _check_readme_runtime_claim(failures)
     _check_agents_entrypoint(failures)
     _check_knowledge_freshness(failures)
+    check_stale_release_docs(failures)
     _check_retired_runtime_paths(failures)
     _check_compose_health_probe(failures)
     _check_worker_autoreload_contract(failures)
-    _check_development_secret_boundary(failures)
+    _check_git_dependent(failures, _check_development_secret_boundary)
     _check_development_logging_boundary(failures)
     _check_release_toolchain_lock(failures)
     _check_release_anchor_tracks_current_release(failures)
-    _check_post_release_bridge_is_documentation_only(failures)
+    _check_git_dependent(failures, _check_post_release_bridge_is_documentation_only)
     _check_standard_release_tag_flow(failures)
     _check_publish_gate_placement(failures)
     _check_template_comments_are_parseable(failures)
     if args.base:
         _check_per_commit_plan_lifecycle(failures, args.base)
+        _check_gate_surface(failures, args.base)
 
     if failures:
         print("Harness check failed:")

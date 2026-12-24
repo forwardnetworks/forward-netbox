@@ -8,6 +8,7 @@ from django.test import TestCase
 from forward_netbox.forms import ForwardNQEMapBulkEditForm
 from forward_netbox.models import ForwardNQEMap
 from forward_netbox.models import ForwardSource
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.query_binding import apply_explicit_nqe_map_bindings
 from forward_netbox.utilities.query_binding import apply_nqe_map_bindings
 from forward_netbox.utilities.query_binding import build_nqe_map_bindings
@@ -205,6 +206,7 @@ class NQEMapBindingTest(TestCase):
 
     def test_bulk_edit_view_binds_selected_maps_through_native_bulk_edit(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-1",
             type="saas",
             url="https://fwd.app",
@@ -955,6 +957,7 @@ class NQEMapBindingTest(TestCase):
 
     def test_bulk_edit_view_publishes_and_binds_selected_maps(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-1",
             type="saas",
             url="https://fwd.app",

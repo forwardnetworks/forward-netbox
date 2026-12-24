@@ -22,10 +22,13 @@ from netbox_branching.utilities import activate_branch
 
 from .test_bulk_merge import CleanTransactionTestCase
 from .test_bulk_merge import provision_branch
+from .validated_runtime_fixture import skip_unless_engines_validated
+from .validated_runtime_fixture import validated_runtime
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardIngestionIssue
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities import apply_engine_decision
 from forward_netbox.utilities.apply_engine import select_apply_engine
 from forward_netbox.utilities.merge import merge_branch
@@ -34,7 +37,11 @@ from forward_netbox.utilities.sync import ForwardSyncRunner
 
 class CopySQLSelectionTest(TestCase):
     def setUp(self):
+        runtime = validated_runtime()
+        runtime.__enter__()
+        self.addCleanup(runtime.__exit__, None, None, None)
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="copy-sql-selection-source",
             type="saas",
             url="https://fwd.app",
@@ -120,12 +127,14 @@ class CopySQLSelectionTest(TestCase):
         self.assertEqual(engine.name, "bulk_orm")
 
 
+@skip_unless_engines_validated
 class CopySQLMacSmokeTest(CleanTransactionTestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="copy-sql-user")
         self.request = RequestFactory().get(reverse("home"))
         self.request.user = self.user
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="copy-sql-source",
             type="saas",
             url="https://fwd.app",

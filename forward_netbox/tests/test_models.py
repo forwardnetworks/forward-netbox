@@ -31,6 +31,7 @@ from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardValidationRun
 from forward_netbox.signals import seed_builtin_nqe_maps
 from forward_netbox.tables import ForwardSyncTable
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.branch_budget import build_branch_budget_hints
 from forward_netbox.utilities.branch_budget import DEFAULT_MAX_CHANGES_PER_STAGING_ITEM
 from forward_netbox.utilities.execution_telemetry import (
@@ -71,6 +72,7 @@ class ForwardSyncModelTest(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="model-sync-owner")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-1",
             type="saas",
             url="https://fwd.app",
@@ -86,6 +88,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_rejects_invalid_nqe_page_size(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-invalid-page-size",
             type="saas",
             url="https://fwd.app",
@@ -108,6 +111,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_rejects_invalid_nqe_fetch_all_max_pages(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-invalid-fetch-page-cap",
             type="saas",
             url="https://fwd.app",
@@ -131,6 +135,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_rejects_invalid_identical_full_page_streak_limit(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-invalid-identical-streak-cap",
             type="saas",
             url="https://fwd.app",
@@ -154,6 +159,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_accepts_sync_device_tags_list(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-sync-device-tags",
             type="saas",
             url="https://fwd.app",
@@ -177,6 +183,7 @@ class ForwardSyncModelTest(TestCase):
         for tag_name in ("Forward Backfilled", "Forward Out Of Scope", "..."):
             with self.subTest(tag_name=tag_name):
                 source = ForwardSource(
+                    tenant=default_tenant(),
                     name=f"source-invalid-managed-tag-{len(tag_name)}",
                     type="saas",
                     url="https://fwd.app",
@@ -213,6 +220,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_rejects_non_list_sync_device_tags(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-bad-sync-device-tags",
             type="saas",
             url="https://fwd.app",
@@ -235,6 +243,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_preserves_api_requests_per_minute(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-api-rpm",
             type="saas",
             url="https://fwd.app",
@@ -254,6 +263,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_defaults_saas_api_requests_per_minute(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-api-rpm-default",
             type="saas",
             url="https://fwd.app",
@@ -272,6 +282,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_clamps_saas_api_requests_per_minute_above_safe_rate(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-api-rpm-over",
             type="saas",
             url="https://fwd.app",
@@ -292,6 +303,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_keeps_high_api_requests_per_minute_for_custom_deployments(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-api-rpm-custom",
             type="custom",
             url="https://forward.example.com",
@@ -311,6 +323,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_preserves_nqe_async_parameters(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-nqe-async",
             type="saas",
             url="https://fwd.app",
@@ -332,6 +345,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_rejects_invalid_api_requests_per_minute(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-invalid-api-rpm",
             type="saas",
             url="https://fwd.app",
@@ -355,6 +369,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_rejects_invalid_nqe_async_poll_interval_seconds(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-invalid-nqe-async-interval",
             type="saas",
             url="https://fwd.app",
@@ -379,6 +394,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_rejects_invalid_nqe_async_max_polls(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-invalid-nqe-async-max-polls",
             type="saas",
             url="https://fwd.app",
@@ -402,6 +418,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_rejects_invalid_pushdown_alert_threshold(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-invalid-pushdown-threshold",
             type="saas",
             url="https://fwd.app",
@@ -424,6 +441,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_rejects_retired_query_preflight_settings(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-retired-preflight-settings",
             type="saas",
             url="https://fwd.app",
@@ -533,6 +551,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_rejects_non_boolean_query_diagnostics_enabled(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-invalid-diagnostic-toggle",
             type="saas",
             url="https://fwd.app",
@@ -556,6 +575,7 @@ class ForwardSyncModelTest(TestCase):
 
     def test_source_rejects_retired_singular_device_tag_keys(self):
         source = ForwardSource(
+            tenant=default_tenant(),
             name="source-retired-tag-keys",
             type="saas",
             url="https://fwd.app",
@@ -601,11 +621,11 @@ class ForwardSyncModelTest(TestCase):
 
         with (
             patch(
-                "forward_netbox.models.get_latest_processed_snapshot",
+                "forward_netbox.utilities.forward_api.get_latest_processed_snapshot",
                 return_value={"id": "snap-1"},
             ),
             patch(
-                "forward_netbox.models.run_nqe_query",
+                "forward_netbox.utilities.forward_api.run_nqe_query",
                 side_effect=lambda c, **kw: c.run_nqe_query(**kw),
             ),
         ):
@@ -627,7 +647,7 @@ class ForwardSyncModelTest(TestCase):
         mock_get_client.return_value = client
 
         with patch(
-            "forward_netbox.models.get_latest_processed_snapshot",
+            "forward_netbox.utilities.forward_api.get_latest_processed_snapshot",
             return_value={"id": ""},
         ):
             preview = self.source.get_tag_scope_preview()
@@ -642,7 +662,7 @@ class ForwardSyncModelTest(TestCase):
         mock_get_client.return_value = client
 
         with patch(
-            "forward_netbox.models.get_latest_processed_snapshot",
+            "forward_netbox.utilities.forward_api.get_latest_processed_snapshot",
             side_effect=ForwardQueryError("sentinel-private-detail"),
         ):
             preview = self.source.get_tag_scope_preview()
@@ -744,6 +764,7 @@ class ForwardSyncModelTest(TestCase):
         # model would fail the diff fetch. Reject at config time with the remedy
         # instead of failing the run with a cryptic device-coverage block.
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="src-prune-require-diff",
             type="saas",
             url="https://fwd.app",
@@ -2044,20 +2065,31 @@ class ForwardSyncModelTest(TestCase):
         ]
         client = Mock()
 
-        with patch(
-            "forward_netbox.models.get_snapshots",
-            return_value=[
-                {"id": "snapshot-current", "state": "PROCESSED"},
-                {"id": "snapshot-old", "state": "PROCESSED"},
-            ],
+        # Compatible evidence is forced, so only the snapshot existence check can
+        # refuse this baseline.
+        with (
+            patch(
+                "forward_netbox.utilities.forward_api.get_snapshots",
+                return_value=[
+                    {"id": "snapshot-current", "state": "PROCESSED"},
+                    {"id": "snapshot-old", "state": "PROCESSED"},
+                ],
+            ) as mock_get_snapshots,
+            patch(
+                "forward_netbox.utilities.query_execution_contract."
+                "compatible_baseline_evidence",
+                return_value={},
+            ),
         ):
             self.assertIsNone(
                 sync.incremental_diff_baseline(
+                    model_contract=Mock(diff_eligible=True),
                     specs=specs,
                     current_snapshot_id="snapshot-current",
                     client=client,
                 )
             )
+        mock_get_snapshots.assert_called_once_with(client, "test-network")
 
     def test_incremental_diff_baseline_ignores_non_iterable_snapshot_payload(self):
         sync = ForwardSync.objects.create(
@@ -2084,14 +2116,28 @@ class ForwardSyncModelTest(TestCase):
         ]
         client = Mock()
 
-        with patch("forward_netbox.models.get_snapshots", return_value=Mock()):
+        # Compatible evidence is forced, so only the snapshot existence check can
+        # refuse this baseline.
+        with (
+            patch(
+                "forward_netbox.utilities.forward_api.get_snapshots",
+                return_value=Mock(),
+            ) as mock_get_snapshots,
+            patch(
+                "forward_netbox.utilities.query_execution_contract."
+                "compatible_baseline_evidence",
+                return_value={},
+            ),
+        ):
             self.assertIsNone(
                 sync.incremental_diff_baseline(
+                    model_contract=Mock(diff_eligible=True),
                     specs=specs,
                     current_snapshot_id="snapshot-current",
                     client=client,
                 )
             )
+        mock_get_snapshots.assert_called_once_with(client, "test-network")
 
 
 class ForwardIngestionSnapshotSummaryTest(TestCase):
@@ -2100,6 +2146,7 @@ class ForwardIngestionSnapshotSummaryTest(TestCase):
             username="snapshot-summary-owner"
         )
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-2",
             type="saas",
             url="https://fwd.app",

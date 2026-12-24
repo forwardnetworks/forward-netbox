@@ -17,6 +17,7 @@ from django.test import TestCase
 from forward_netbox.choices import ForwardSourceDeploymentChoices
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.module_readiness import derive_module_bay_position
 from forward_netbox.utilities.module_readiness import fetch_module_rows_for_sync
 from forward_netbox.utilities.module_readiness import summarize_module_readiness
@@ -93,6 +94,7 @@ class ForwardModuleReadinessCommandTest(TestCase):
             password="password",
         )
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="module-source",
             type=ForwardSourceDeploymentChoices.CUSTOM,
             url="https://forward.example.com",

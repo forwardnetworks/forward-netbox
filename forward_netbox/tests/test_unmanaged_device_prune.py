@@ -10,6 +10,7 @@ from dcim.models import Device
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.tests.test_uncovered_device_cleanup import _Fixture
 from forward_netbox.utilities.scope_reconciliation import EmptyForwardScopeError
 from forward_netbox.utilities.scope_reconciliation import prune_unmanaged_devices
@@ -257,6 +258,7 @@ class UnmanagedPruneSafetyTest(_Fixture):
         self._device("in-scope")
         gone = self._device("gone")
         other_source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="other-net-src",
             type="saas",
             url="https://fwd.app",

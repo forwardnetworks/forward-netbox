@@ -21,6 +21,7 @@ from forward_netbox.jobs import PruneOrphansJob
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.module_readiness import compute_module_readiness_for_sync
 from forward_netbox.utilities.ownership import reconcile_sync_scope_tag_claims
 
@@ -50,6 +51,7 @@ class ScopeModuleUiTest(TestCase):
             self.addCleanup(patcher.stop)
 
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="ui-src",
             type="saas",
             url="https://fwd.app",
@@ -584,9 +586,22 @@ class ScopeModuleUiTest(TestCase):
             ]
         )
         client = self._superuser_client()
+        # The sync's device map, answered in full: a site prune needs it (a map
+        # that did not answer prunes no site).
+        from forward_netbox.tests.test_scope_reconciliation_site_aware import (
+            _fake_fetcher,
+        )
+
+        device_map = [
+            {"name": "dev-site-a", "site": "Site Active", "site_slug": "site-active"}
+        ]
         with (
             patch.object(ForwardSource, "get_client", return_value=fwd_client),
             patch.object(ForwardSync, "resolve_snapshot_id", return_value="snap-1"),
+            patch(
+                "forward_netbox.utilities.query_fetch.ForwardQueryFetcher",
+                _fake_fetcher(device_map),
+            ),
         ):
             resp = client.post(
                 reverse(
@@ -1243,6 +1258,7 @@ class ForwardDeviceOwnershipPanelTest(TestCase):
 
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="own-src",
             type="saas",
             url="https://fwd.app",

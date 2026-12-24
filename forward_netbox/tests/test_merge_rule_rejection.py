@@ -25,6 +25,7 @@ from forward_netbox.exceptions import ForwardPartialMergeError
 from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.diagnostics import describe_failure
 from forward_netbox.utilities.diagnostics import is_preexisting_rule_rejection
 from forward_netbox.utilities.diagnostics import redacted_message_shape
@@ -471,6 +472,7 @@ class UnsatisfiableRowDispositionTest(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="rule-owner")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="rule-src",
             type="saas",
             url="https://fwd.app",

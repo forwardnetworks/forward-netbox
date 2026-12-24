@@ -26,6 +26,7 @@ from forward_netbox.models import ForwardSync
 from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
 from forward_netbox.views import _ingestion_delete_refusal
 from forward_netbox.views import _ingestion_delete_refusal_detail
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class IngestionDeleteRouteTest(TestCase):
@@ -54,6 +55,7 @@ class IngestionDeleteRefusalTest(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="ingestion-delete")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="ingestion-delete-source",
             type="saas",
             url="https://fwd.app",
@@ -209,7 +211,9 @@ class BaselineDeleteRefusesOnConfirmationTest(TestCase):
         from forward_netbox.models import ForwardSync
 
         source = ForwardSource.objects.create(
-            name="confirm-source", url="https://fwd.example.invalid"
+            tenant=default_tenant(),
+            name="confirm-source",
+            url="https://fwd.example.invalid",
         )
         sync = ForwardSync.objects.create(name="confirm-sync", source=source)
         ingestion = ForwardIngestion.objects.create(sync=sync)
@@ -245,7 +249,7 @@ class BaselineDeleteRefusesOnConfirmationTest(TestCase):
         from forward_netbox.models import ForwardSync
 
         source = ForwardSource.objects.create(
-            name="ok-source", url="https://fwd.example.invalid"
+            tenant=default_tenant(), name="ok-source", url="https://fwd.example.invalid"
         )
         sync = ForwardSync.objects.create(name="ok-sync", source=source)
         ingestion = ForwardIngestion.objects.create(sync=sync)
@@ -285,6 +289,7 @@ class ReconciliationNoLongerPinsAnIngestionTest(TestCase):
 
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="cascade-source",
             type="saas",
             url="https://fwd.example.invalid",
@@ -546,6 +551,7 @@ class StaleProvenanceStampDoesNotPinTest(TestCase):
 
         self.user = get_user_model().objects.create_user(username="stale-stamp")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="stale-stamp-source",
             type="saas",
             url="https://fwd.app",

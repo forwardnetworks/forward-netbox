@@ -108,6 +108,69 @@ After restart:
 - Export a support bundle. It carries aggregate post-upgrade DLM, CVE, Platform,
   and stale endpoint DeviceType counts without sampled inventory values.
 
+## Upgrading to 26.12.0
+
+26.12.0 runs on NetBox `4.7.4` with `netbox-branching` `1.2.3`, or NetBox
+`4.8.0-beta1` with `netbox-branching` `1.3.0b1`. On 4.8, pin
+`netboxlabs-netbox-branching==1.3.0b1` when installing.
+
+NetBox 4.7.4 was verified only by a manual full test suite run, without the
+upgrade, package or UI checks. The automated release checks cover NetBox 4.8
+only.
+
+- **NetBox 4.7 has no job access classes.** On 4.8 a job bound to a source or
+  sync is readable by whoever may view that object. On 4.7 who reads a job is
+  decided by object permissions on `Job` alone, so a tenant setup on 4.7 must
+  constrain them to the user's own jobs.
+- **Tenant scoping of the sync.** Every Forward source now belongs to a NetBox
+  tenant, and its syncs look up, write and delete only inside that tenant. This
+  is not a permission boundary by itself: what each user sees comes from NetBox
+  object permissions, built from
+  [the published paths](../02_Reference/tenant-permissions.md). After the
+  migration every existing source belongs to `Forward (unassigned)`. Then:
+  1. Take a database backup. A downgrade after the backfill is not supported.
+  2. Set each source's tenant (an administrator, on the source).
+  3. Run `python manage.py forward_tenant_backfill`. It stamps the tenant on
+     the rows the change log proves the source created, renames its scope tags
+     to `t<tenant id>-<name>`, and prints the rows it could not prove.
+  4. If rows are left over, give them to the source with `--assign-leftovers`,
+     or accept the report with `--accept-leftovers <administrator>`. Until every
+     source is recorded complete, a second tenant cannot own a source.
+  - A row an operator already gave another tenant is no longer seen by the sync.
+  - A held device can be left with other ports deleted: the sync keeps the
+    device that another tenant's row is on, and still deletes its other ports
+    that Forward no longer reports.
+  - While two tenants own sources, the hardware-notice cleanup and the fast
+    baseline are off, and two tenants cannot own the same site, VRF route
+    distinguisher, ASN or asset tag.
+  - Source and sync names are unique per tenant. Commands that take a name also
+    take `--tenant`.
+- **The REST API field for the Forward base URL is `forward_url`.** `url` is now
+  the object's own API link. Update any client that posts or reads `url`.
+- **Running a sync needs `forward_netbox.run_forwardsync`.** Buttons and API
+  actions that run something require it on the sync; view or change permission
+  is no longer enough.
+- Run `python manage.py collectstatic` and
+  `python manage.py reindex forward_netbox` after upgrading.
+- **Kubernetes pods.** Forward's Kubernetes collector reports each pod as a
+  device. From 26.12.0 the plugin never writes a Kubernetes pod as a NetBox
+  device: pod devices, their interfaces, addresses and MACs, a node's pod-link
+  interfaces and cables to a pod are skipped and counted ("Kubernetes pod").
+  Pod devices an earlier sync made are kept: they are not removed by any sync,
+  prune or cleanup, because a skipped row is never read as absent. To list
+  them, open `/dcim/interfaces/?name=node_port`: every device on that list is a
+  pod, and nodes have no such interface. To list the pods of one container
+  image, use `/dcim/devices/?device_type=<image device type>`: a pod's device
+  type is its container image, a node's is its OS image. Do not filter by the
+  cluster prefix (`?q=<cluster>_`): node names start with it too. Delete the
+  pods by hand if you no longer want them.
+- Run **Publish Bundled Queries** after upgrading if the source runs published
+  copies of the bundled queries: older copies lack the `kubernetes_pod` column,
+  so pods would still be written as devices until they are republished.
+- **Kubernetes nodes and clusters** are an opt-in source setting,
+  `sync_kubernetes`, off by default. See
+  [Configuration](configuration.md#kubernetes-nodes-and-clusters).
+
 ## Rollback
 
 If an upgrade misbehaves, roll back to the previously installed version.

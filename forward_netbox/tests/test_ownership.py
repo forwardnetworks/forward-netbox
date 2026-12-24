@@ -27,6 +27,7 @@ from forward_netbox.models import ForwardPreservedDeviceTagAssignment
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardVirtualParentClaim
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.ownership import finalize_device_tag_domain
 from forward_netbox.utilities.ownership import latest_baseline_generation
 from forward_netbox.utilities.ownership import mark_ownership_pending
@@ -46,6 +47,7 @@ from forward_netbox.views import ForwardSyncDeleteView
 class OwnershipControlPlaneTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="claim-source",
             type="saas",
             url="https://fwd.app",
@@ -356,6 +358,7 @@ class OwnershipControlPlaneTest(TestCase):
 
     def test_blank_only_baseline_does_not_block_scope_materialization(self):
         incomplete_source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="blank-baseline-source",
             type="saas",
             url="https://fwd.app",
@@ -444,6 +447,7 @@ class OwnershipControlPlaneTest(TestCase):
 
     def test_integrity_summary_detects_cross_sync_provenance(self):
         other_source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="cross-sync-source",
             type="saas",
             url="https://fwd.app",
@@ -469,6 +473,7 @@ class OwnershipControlPlaneTest(TestCase):
 
     def test_never_run_sync_does_not_block_status_materialization(self):
         never_run_source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="never-run-source",
             type="saas",
             url="https://fwd.app",
@@ -641,6 +646,7 @@ class OwnershipControlPlaneTest(TestCase):
         conflict_syncs = []
         for index, parent in enumerate(parents, start=1):
             source = ForwardSource.objects.create(
+                tenant=default_tenant(),
                 name=f"unrelated-conflict-source-{index}",
                 type="saas",
                 url="https://fwd.app",
@@ -717,6 +723,7 @@ class OwnershipControlPlaneTest(TestCase):
             snapshot_id=self.ingestion.snapshot_id,
         )
         other_source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="status-source",
             type="saas",
             url="https://fwd.app",
@@ -948,6 +955,7 @@ class OwnershipConcurrencyTest(TransactionTestCase):
         ingestions = []
         for index in range(2):
             source = ForwardSource.objects.create(
+                tenant=default_tenant(),
                 name=f"concurrent-source-{index}",
                 type="saas",
                 url="https://fwd.app",

@@ -6,10 +6,15 @@ import json
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import not_verified  # noqa: E402
+
 PLAN_ROOT = REPO_ROOT / "docs/03_Plans"
 # Required evidence is limited to the gates a machine actually enforces on the
 # tagged tree: the full CI gate (with its run URL) and the installed-artifact
@@ -48,11 +53,20 @@ RETROSPECTIVE_OUTCOME_RE = re.compile(
     re.IGNORECASE,
 )
 PROSPECTIVE_RE = re.compile(
-    r"\b(?:must|will|should|needs? to|required|to be (?:run|rerun|completed)|"
+    r"\b(?:must|will|should|needs? to|required(?!\s+journeys\b)|to be (?:run|rerun|completed)|"
     r"to pass)\b",
     re.IGNORECASE,
 )
 DIGIT_RE = re.compile(r"\d")
+# "0 failed" and "0 errored" report a clean result; the contradiction patterns below are
+# for evidence that says something failed.
+ZERO_COUNT_RE = re.compile(r"(?<![\d.])0\s+(?:failed|errored)\b", re.IGNORECASE)
+
+
+def _without_zero_counts(evidence: str) -> str:
+    return ZERO_COUNT_RE.sub("", evidence)
+
+
 CONTRADICTORY_OUTCOME_RE = re.compile(
     r"\b(?:failed|errored|unsuccessful)\b|"
     r"\b[1-9]\d*\s+(?:failures?(?!\s+scenarios?\b)|errors?|blockers?|"
@@ -66,8 +80,8 @@ EVIDENCE_BASE_RE = re.compile(
 )
 EVIDENCE_REQUIRED_TEXT_PATTERNS = {
     "exact-runtime-artifact": (
-        re.compile(r"\bNetBox\s+4\.7\.4\b", re.IGNORECASE),
-        re.compile(r"\bBranching\s+1\.2\.3\b", re.IGNORECASE),
+        re.compile(r"\bNetBox\s+4\.8\.0-beta1\b", re.IGNORECASE),
+        re.compile(r"\bBranching\s+1\.3\.0b1\b", re.IGNORECASE),
         re.compile(r"\bPython\s+3\.14\b", re.IGNORECASE),
         re.compile(r"\bSBOM\b", re.IGNORECASE),
     ),
@@ -87,13 +101,13 @@ RELEASE_RUNTIME_ENVIRONMENT = {
     "FORWARD_NETBOX_DOCKER_PROJECT": "forward-netbox-release-gate",
     "FORWARD_NETBOX_POSTGRES_DATA_PATH": "netbox-postgres-data",
     "FORWARD_NETBOX_WORKER_AUTORELOAD": "0",
-    "NETBOX_VER": "v4.7.4",
+    "NETBOX_VER": "v4.8.0-beta1",
 }
 ACCEPTANCE_RUNTIME_ENVIRONMENT = {
     "FORWARD_NETBOX_DOCKER_PROJECT": "forward-netbox-upgrade26",
     "FORWARD_NETBOX_POSTGRES_DATA_PATH": "netbox-postgres-data",
     "FORWARD_NETBOX_WORKER_AUTORELOAD": "0",
-    "NETBOX_VER": "v4.7.4",
+    "NETBOX_VER": "v4.8.0-beta1",
 }
 
 
@@ -138,7 +152,7 @@ def _safe_environment_assignment(assignment: str) -> bool:
         # cannot be used to smuggle a value into the recorded command.
         return value == "1"
     return (name, value) in {
-        ("NETBOX_VER", "v4.7.4"),
+        ("NETBOX_VER", "v4.8.0-beta1"),
         ("FORWARD_NETBOX_WORKER_AUTORELOAD", "0"),
         ("FORWARD_NETBOX_POSTGRES_DATA_PATH", "netbox-postgres-data"),
     }
@@ -469,7 +483,7 @@ def _evidence_is_concrete(evidence_id: str, evidence: str) -> bool:
         and COMMAND_RE.search(evidence)
         and RETROSPECTIVE_OUTCOME_RE.search(evidence)
         and not PROSPECTIVE_RE.search(evidence)
-        and not CONTRADICTORY_OUTCOME_RE.search(evidence)
+        and not CONTRADICTORY_OUTCOME_RE.search(_without_zero_counts(evidence))
         and DIGIT_RE.search(evidence)
         and _commands_satisfy(evidence_id, commands)
         and all(pattern.search(evidence) for pattern in required_patterns)
@@ -500,6 +514,12 @@ def check_release_authorization(
     if marker not in text:
         raise ValueError(f"{path}: missing {marker!r} section.")
     section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    unowned = not_verified.check(text.split(marker, 1)[0], REPO_ROOT)
+    if unowned:
+        raise ValueError(
+            f"{path}: the plan's Not verified list has items nothing owns: "
+            + "; ".join(unowned)
+        )
     evidence_base_match = EVIDENCE_BASE_RE.search(section)
     evidence_base_commit = (
         evidence_base_match.group("commit") if evidence_base_match else None

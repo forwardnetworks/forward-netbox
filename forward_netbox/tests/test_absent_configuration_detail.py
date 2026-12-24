@@ -23,6 +23,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.template_content import _uncovered_prune_offer
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.forward_api import ForwardClient
 from forward_netbox.utilities.forward_api import get_classic_device_collection
 from forward_netbox.utilities.forward_api import get_configured_device_tags
@@ -249,6 +250,7 @@ class ReportAndDevicePageTest(TestCase):
 
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="cfg-src",
             type="saas",
             url="https://fwd.app",

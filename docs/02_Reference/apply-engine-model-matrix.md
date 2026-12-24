@@ -6,7 +6,8 @@ supported adapter path.
 
 Source of truth:
 
-- `forward_netbox/utilities/apply_engine.py`
+- `forward_netbox/utilities/apply_engine_tables.py` (the tables; `apply_engine.py`
+  and `apply_engine_decision.py` bind them from there)
 - `BULK_ORM_ENABLED_MODELS`
 - `ADAPTER_REQUIRED_MODELS`
 - `ADAPTER_MODEL_BLOCKERS`
@@ -82,11 +83,14 @@ These models remain adapter-required with explicit blocker codes:
 - `netbox_routing.prefixlistentry` | `plugin_model_dependencies`
 - `netbox_routing.routemapentry` | `plugin_model_dependencies`
 - `netbox_routing.staticroute` | `plugin_model_dependencies`
+- `virtualization.cluster` | `adapter_contract_required`
+- `virtualization.virtualmachine` | `adapter_contract_required`
+- `virtualization.vminterface` | `adapter_contract_required`
 
 ## Drift Guard
 
 The regression test `scripts/tests/test_apply_engine_model_matrix.py` validates
-this file against the live constants in `apply_engine.py` so docs and behavior
+this file against the live constants in `apply_engine_tables.py` so docs and behavior
 cannot silently diverge.
 
 `invoke architecture-audit-check` is the strict contract gate. It runs focused

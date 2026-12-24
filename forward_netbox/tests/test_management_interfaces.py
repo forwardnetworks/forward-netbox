@@ -20,6 +20,7 @@ from netbox_branching.utilities import activate_branch
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.tests.test_primary_ip_integration import provision_branch
 from forward_netbox.utilities.context_ip_copies import CONTEXT_COPY_TAG_SLUG
 from forward_netbox.utilities.management_interfaces import (
@@ -41,6 +42,7 @@ class ManagementInterfaceTest(TransactionTestCase):
         self.fw = self._device("fw-1")
         Interface.objects.create(device=self.fw, name="ethernet1/1", type="1000base-t")
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="mgmt-if-source",
             type="saas",
             url="https://fwd.app",

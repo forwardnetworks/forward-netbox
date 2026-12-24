@@ -29,15 +29,16 @@ from forward_netbox.models import ForwardOwnershipReconciliation
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardWorkloadState
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
 from forward_netbox.utilities.ingestion_issues import has_blocking_issues
 from forward_netbox.utilities.ingestion_merge import cleanup_merged_branch
-from forward_netbox.utilities.ingestion_merge import enqueue_merge_job
-from forward_netbox.utilities.ingestion_merge import reconcile_ingestion_catchup
-from forward_netbox.utilities.ingestion_merge import record_change_totals
-from forward_netbox.utilities.ingestion_merge import resume_post_merge_bookkeeping
-from forward_netbox.utilities.ingestion_merge import sync_merge_ingestion
 from forward_netbox.utilities.merge import merge_branch
+from forward_netbox.utilities.merge_flow import enqueue_merge_job
+from forward_netbox.utilities.merge_flow import reconcile_ingestion_catchup
+from forward_netbox.utilities.merge_flow import record_change_totals
+from forward_netbox.utilities.merge_flow import resume_post_merge_bookkeeping
+from forward_netbox.utilities.merge_flow import sync_merge_ingestion
 
 
 class ForwardIngestionMergeHelperTest(TestCase):
@@ -46,6 +47,7 @@ class ForwardIngestionMergeHelperTest(TestCase):
             username="ingestion-merge-owner"
         )
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-ingestion-merge",
             type="saas",
             url="https://fwd.app",
@@ -782,7 +784,7 @@ class ForwardIngestionMergeHelperTest(TestCase):
         self.sync.save(update_fields=["status"])
 
         with patch(
-            "forward_netbox.utilities.ingestion_merge.latest_processed_catchup_decision",
+            "forward_netbox.utilities.merge_flow.latest_processed_catchup_decision",
             return_value={"should_queue": False},
         ) as mock_catchup:
             self.assertTrue(resume_post_merge_bookkeeping(ingestion))
@@ -836,7 +838,7 @@ class ForwardIngestionMergeHelperTest(TestCase):
         self._complete_ownership(ingestion)
         with (
             patch(
-                "forward_netbox.utilities.ingestion_merge.latest_processed_catchup_decision",
+                "forward_netbox.utilities.merge_flow.latest_processed_catchup_decision",
                 side_effect=RuntimeError("credential unavailable"),
             ),
             self.assertRaisesMessage(RuntimeError, "credential unavailable"),
@@ -857,7 +859,7 @@ class ForwardIngestionMergeHelperTest(TestCase):
         self.assertIsNotNone(ingestion.catchup_checked_at)
 
         with patch(
-            "forward_netbox.utilities.ingestion_merge.latest_processed_catchup_decision",
+            "forward_netbox.utilities.merge_flow.latest_processed_catchup_decision",
             return_value={"should_queue": False, "reason": "already_current"},
         ) as decision:
             self.assertTrue(resume_post_merge_bookkeeping(ingestion))
@@ -898,7 +900,7 @@ class ForwardIngestionMergeHelperTest(TestCase):
 
         with (
             patch(
-                "forward_netbox.utilities.ingestion_merge.latest_processed_catchup_decision",
+                "forward_netbox.utilities.merge_flow.latest_processed_catchup_decision",
                 return_value=decision,
             ),
             patch.object(
@@ -939,10 +941,14 @@ class ForwardIngestionMergeHelperTest(TestCase):
         self.sync.save(update_fields=["status"])
 
         with patch(
-            "forward_netbox.utilities.ingestion_merge.latest_processed_catchup_decision",
+            "forward_netbox.utilities.merge_flow.latest_processed_catchup_decision",
             return_value={"should_queue": False, "reason": "sync_not_completed"},
-        ):
+        ) as decision:
             reconcile_ingestion_catchup(ingestion)
+
+        # The real decision gives the same reason for this state, so only the call proves
+        # the patch reaches the name merge_flow looks up.
+        decision.assert_called_once()
 
         ingestion.refresh_from_db()
         self.assertEqual(
@@ -961,10 +967,14 @@ class ForwardIngestionMergeHelperTest(TestCase):
         self.sync.save(update_fields=["status"])
 
         with patch(
-            "forward_netbox.utilities.ingestion_merge.latest_processed_catchup_decision",
+            "forward_netbox.utilities.merge_flow.latest_processed_catchup_decision",
             return_value={"should_queue": False, "reason": "sync_not_completed"},
-        ):
+        ) as decision:
             reconcile_ingestion_catchup(ingestion)
+
+        # The real decision gives the same reason for this state, so only the call proves
+        # the patch reaches the name merge_flow looks up.
+        decision.assert_called_once()
 
         ingestion.refresh_from_db()
         self.assertEqual(
@@ -994,20 +1004,23 @@ class ForwardIngestionMergeHelperTest(TestCase):
         )
         ingestion.merge_applied_at = merged_at
         with patch(
-            "forward_netbox.utilities.ingestion_merge.latest_processed_catchup_decision",
+            "forward_netbox.utilities.merge_flow.latest_processed_catchup_decision",
             return_value={"should_queue": False},
-        ):
+        ) as decision:
             self.assertTrue(
                 resume_post_merge_bookkeeping(ingestion, remove_branch=False)
             )
 
         ingestion.refresh_from_db()
         self.sync.refresh_from_db()
+        # Bookkeeping leaves the catch-up pending until ownership converges.
+        decision.assert_not_called()
+        self.assertEqual(ingestion.catchup_status, ForwardCatchupStatusChoices.PENDING)
         self.assertTrue(ingestion.baseline_ready)
         self.assertEqual(self.sync.status, ForwardSyncStatusChoices.COMPLETED)
 
     @patch("forward_netbox.models.ForwardIngestion.objects.filter")
-    @patch("forward_netbox.utilities.ingestion_merge.enqueue_forward_job")
+    @patch("forward_netbox.utilities.merge_flow.enqueue_forward_job")
     def test_enqueue_merge_job_persists_merge_job_reference(
         self,
         mock_enqueue,
@@ -1041,7 +1054,7 @@ class ForwardIngestionMergeHelperTest(TestCase):
         mock_filter.assert_called()
 
     @patch("forward_netbox.models.ForwardIngestion.objects.filter")
-    @patch("forward_netbox.utilities.ingestion_merge.enqueue_forward_job")
+    @patch("forward_netbox.utilities.merge_flow.enqueue_forward_job")
     @patch.object(Branch, "get_unmerged_changes")
     def test_enqueue_merge_job_sizes_timeout_from_unmerged_changes(
         self,
@@ -1180,6 +1193,7 @@ class ForwardIngestionMergeHelperTest(TestCase):
 class MergeIssueRecorderTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-merge-issue-recorder",
             type="saas",
             url="https://fwd.app",

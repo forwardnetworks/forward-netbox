@@ -24,6 +24,7 @@ from forward_netbox.models import ForwardChangePolicy
 from forward_netbox.models import ForwardChangePolicyRule
 from forward_netbox.models import ForwardChangeReview
 from forward_netbox.models import ForwardSource
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.tests.test_change_control_actions import ChangesAt
 
 User = get_user_model()
@@ -44,6 +45,7 @@ class MergeGateTest(TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name=f"gate-{uuid4().hex[:8]}",
             type="saas",
             url="https://fwd.app",

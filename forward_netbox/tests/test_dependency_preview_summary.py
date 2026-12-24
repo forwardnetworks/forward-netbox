@@ -1,7 +1,7 @@
 from django.test import SimpleTestCase
 
+from forward_netbox.utilities.dependency_preview import _dependency_model_result_summary
 from forward_netbox.utilities.query_fetch_execution import ForwardModelResult
-from forward_netbox.views import _dependency_model_result_summary
 
 
 class DependencyModelResultSummaryTest(SimpleTestCase):

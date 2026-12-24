@@ -14,6 +14,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardWorkloadState
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.branch_budget import BranchWorkload
 from forward_netbox.utilities.workload_state import apply_durable_workload_deltas
 from forward_netbox.utilities.workload_state import (
@@ -72,6 +73,7 @@ class DurableWorkloadStateTest(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(username="workload-state-owner")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="workload-state-source",
             type="saas",
             url="https://fwd.app",
@@ -602,6 +604,7 @@ class DurableWorkloadStateTest(TestCase):
         DeviceSoftware = apps.get_model("netbox_dlm", "DeviceSoftware")
         platform, old, _new, device = self._catalog_fixture()
         other_source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="other-catalog-source",
             type="saas",
             url="https://fwd.app",
@@ -1219,6 +1222,7 @@ class MixedSyncModeConsolidationTest(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(username="mixed-sync-mode-owner")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="mixed-sync-mode-source",
             type="saas",
             url="https://fwd.app",
@@ -1294,6 +1298,7 @@ class ScopeChangeStillDeletesTest(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(username="scope-change-owner")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="scope-change-source",
             type="saas",
             url="https://fwd.app",

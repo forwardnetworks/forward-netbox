@@ -25,6 +25,7 @@ from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.drift_comparison import compare_model_rows
 from forward_netbox.utilities.sync import ForwardSyncRunner
 
@@ -44,6 +45,7 @@ NETBOX_ROUTING_INSTALLED = apps.is_installed("netbox_routing")
 class RoutingRoundTripTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="rt-source",
             type="saas",
             url="https://forward.example.com",

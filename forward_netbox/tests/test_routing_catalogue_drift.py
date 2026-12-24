@@ -11,7 +11,7 @@ from django.test import SimpleTestCase
 
 from forward_netbox.utilities.drift_report import compute_drift_report
 from forward_netbox.utilities.query_fetch_execution import ForwardModelResult
-from forward_netbox.views import _dependency_model_result_summary
+from forward_netbox.utilities.dependency_preview import _dependency_model_result_summary
 
 
 def _result(delete_count, *, staged=None, shared=False):

@@ -48,6 +48,7 @@ from forward_netbox.utilities.sync_routing_policy import (
 from forward_netbox.utilities.sync_routing_policy import (
     apply_netbox_routing_routemapentry,
 )
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 PL = "netbox_routing.prefixlistentry"
 CL = "netbox_routing.communitylistentry"
@@ -61,6 +62,7 @@ def _routing(name):
 class CatalogueCleanupTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="cat-source",
             type="saas",
             url="https://forward.example.com",

@@ -16,6 +16,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardWorkloadState
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.sync_reporting import persist_refused_delete_identities
 from forward_netbox.utilities.sync_reporting import record_refused_delete
 from forward_netbox.utilities.sync_reporting import REFUSED_DELETE_IDENTITIES_KEY
@@ -32,7 +33,11 @@ COALESCE = [["platform_slug", "version"]]
 class RefusedDeleteTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
-            name="refused-src", type="saas", url="https://fwd.app", status="ready"
+            tenant=default_tenant(),
+            name="refused-src",
+            type="saas",
+            url="https://fwd.app",
+            status="ready",
         )
         self.sync = ForwardSync.objects.create(name="refused-sync", source=source)
         self.ingestion = ForwardIngestion.objects.create(

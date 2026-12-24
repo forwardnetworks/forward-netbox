@@ -19,6 +19,7 @@ from forward_netbox.models import ForwardIngestion
 from forward_netbox.models import ForwardOwnershipReconciliation
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.drift_report import build_latest_sync_evidence
 
 
@@ -26,6 +27,7 @@ class SingleBranchOperatorCommandTest(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="operator-command-source",
             type="saas",
             url="https://fwd.app",

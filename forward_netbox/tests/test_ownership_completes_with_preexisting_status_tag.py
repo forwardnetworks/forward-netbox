@@ -25,6 +25,7 @@ from forward_netbox.models import ForwardOwnershipReconciliation
 from forward_netbox.models import ForwardPreservedDeviceTagAssignment
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.scope_reconciliation import (
     _apply_maintained_device_tag,
 )
@@ -35,6 +36,7 @@ BACKFILLED_SLUG = "forward-backfilled"
 class OwnershipCompletesWithPreexistingStatusTagTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="e2e-src",
             type="saas",
             url="https://fwd.app",

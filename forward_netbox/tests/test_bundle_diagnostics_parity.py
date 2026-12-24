@@ -27,6 +27,7 @@ from forward_netbox.models import ForwardSync
 from forward_netbox.utilities.bundle_diagnostics import bundle_diagnostics
 from forward_netbox.utilities.bundle_diagnostics import SECTIONS
 from forward_netbox.utilities.export_redaction import export_safe_payload
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class BundleDiagnosticsParityTest(TestCase):
@@ -74,7 +75,7 @@ class BundleDiagnosticsParityTest(TestCase):
 
         self.vrf = VRF.objects.create(name="customer-vrf")
         source = ForwardSource.objects.create(
-            name="src", url="https://fwd.example.invalid"
+            tenant=default_tenant(), name="src", url="https://fwd.example.invalid"
         )
         self.sync = ForwardSync.objects.create(name="sync", source=source)
         ingestion = ForwardIngestion.objects.create(sync=self.sync)

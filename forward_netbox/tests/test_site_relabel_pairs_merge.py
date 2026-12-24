@@ -51,6 +51,7 @@ from forward_netbox.utilities.scope_reconciliation import SITE_RELABEL_HOLD_SITE
 from forward_netbox.utilities.scope_reconciliation import SITE_RELABEL_HOLD_SITE_UNKNOWN
 from forward_netbox.utilities.scope_reconciliation import site_relabel_held_by_reason
 from forward_netbox.utilities.scope_reconciliation import site_relabel_pairs
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class SiteRelabelPairsTest(TestCase):
@@ -65,6 +66,7 @@ class SiteRelabelPairsTest(TestCase):
             name="role-a", slug="role-a", color="9e9e9e"
         )
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="relabel-repair-src",
             type="saas",
             url="https://fwd.app",
@@ -77,6 +79,7 @@ class SiteRelabelPairsTest(TestCase):
             parameters={"snapshot_id": "latestProcessed"},
         )
         other_source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="relabel-repair-other-src",
             type="saas",
             url="https://fwd.app",
@@ -464,7 +467,10 @@ class SiteRelabelPairsTest(TestCase):
         local = ASN.objects.get_or_create(asn=65000, defaults={"rir": rir})[0]
         remote = ASN.objects.get_or_create(asn=65001, defaults={"rir": rir})[0]
         interface = Interface.objects.create(device=device, name="Lo0", type="virtual")
-        address = IPAddress.objects.create(address="10.10.0.2/32", status="active")
+        # Stamped, as the sync makes it: an unproven tenant-less row holds a delete.
+        address = IPAddress.objects.create(
+            address="10.10.0.2/32", status="active", tenant=default_tenant()
+        )
         address.assigned_object = interface
         address.save()
         router = BGPRouter.objects.create(
@@ -607,15 +613,12 @@ class SiteRelabelPairsTest(TestCase):
         self.assertIsNotNone(refusal)
 
     def _peering_session_on(self, bgp_peer):
-        from forward_netbox.utilities.sync_primitives import optional_model
+        from django.apps import apps
 
-        PeeringSession = optional_model(
-            "netbox_peering_manager",
-            "PeeringSession",
-            "netbox_peering_manager.peeringsession",
-        )
-        if PeeringSession is None:
+        # `optional_model` raises for an absent plugin, it does not return None.
+        if not apps.is_installed("netbox_peering_manager"):
             self.skipTest("netbox-peering-manager optional plugin is not installed")
+        PeeringSession = apps.get_model("netbox_peering_manager", "PeeringSession")
         return PeeringSession.objects.create(bgp_peer=bgp_peer)
 
     def test_a_peering_session_on_the_newer_devices_peer_is_released_too(self):

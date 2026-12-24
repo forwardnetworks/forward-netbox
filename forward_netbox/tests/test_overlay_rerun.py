@@ -12,6 +12,7 @@ from django.test import TransactionTestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.primary_ip import overlay_rerun_needed
 from forward_netbox.utilities.single_branch_executor import (
     ForwardSingleBranchExecutor,
@@ -60,6 +61,7 @@ class OverlayMarkerRuleTest(SimpleTestCase):
 class ExecutorMarkerTest(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="or-src",
             type="saas",
             url="https://fwd.app",
@@ -111,6 +113,7 @@ class ForcedNoopRunTest(TransactionTestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="or-user")
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="or2-src",
             type="saas",
             url="https://fwd.app",
@@ -196,6 +199,7 @@ class ForcedNoopRunTest(TransactionTestCase):
 class MarkerClearedFromStoredParametersTest(TestCase):
     def test_a_form_saved_mid_run_is_not_reverted_by_clearing(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="mc-src",
             type="saas",
             url="https://fwd.app",

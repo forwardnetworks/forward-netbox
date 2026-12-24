@@ -24,6 +24,7 @@ from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardValidationRun
 from forward_netbox.utilities.forward_api import LATEST_PROCESSED_SNAPSHOT
 from forward_netbox.utilities.validation import ForwardValidationRunner
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 SNAPSHOT = "snapshot-blocked"
 
@@ -31,6 +32,7 @@ SNAPSHOT = "snapshot-blocked"
 class ForceAllowOverrideCarriesForwardTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="override-source",
             type="saas",
             url="https://fwd.app",

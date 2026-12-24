@@ -313,17 +313,19 @@ class FinishReleaseTest(unittest.TestCase):
         verify_controls,
     ):
         expected = "a" * 40
-        with patch.object(
-            release,
-            "_capture",
-            side_effect=[
-                "",
-                "",
-                (
-                    f"{'f' * 40}\trefs/tags/v2.6.0\n"
-                    f"{expected}\trefs/tags/v2.6.0^{{}}"
-                ),
-            ],
+        with (
+            patch.object(release, "_capture", side_effect=[""]),
+            patch.object(
+                release,
+                "_capture_required",
+                side_effect=[
+                    "",
+                    (
+                        f"{'f' * 40}\trefs/tags/v2.6.0\n"
+                        f"{expected}\trefs/tags/v2.6.0^{{}}"
+                    ),
+                ],
+            ),
         ):
             release.ensure_release_tag("v2.6.0", expected)
 
@@ -349,17 +351,18 @@ class FinishReleaseTest(unittest.TestCase):
     @patch.object(release, "run")
     def test_existing_release_tag_must_be_annotated(self, run):
         expected = "a" * 40
-        with patch.object(
-            release,
-            "_capture",
-            side_effect=[
-                expected,
-                (
-                    f"{'f' * 40}\trefs/tags/v2.6.0\n"
-                    f"{expected}\trefs/tags/v2.6.0^{{}}"
-                ),
-                "commit",
-            ],
+        with (
+            patch.object(release, "_capture", side_effect=[expected, "commit"]),
+            patch.object(
+                release,
+                "_capture_required",
+                side_effect=[
+                    (
+                        f"{'f' * 40}\trefs/tags/v2.6.0\n"
+                        f"{expected}\trefs/tags/v2.6.0^{{}}"
+                    )
+                ],
+            ),
         ):
             with self.assertRaisesRegex(release.ReleaseError, "annotated"):
                 release.ensure_release_tag("v2.6.0", expected)
@@ -373,11 +376,11 @@ class FinishReleaseTest(unittest.TestCase):
     ):
         expected = "a" * 40
         with (
+            patch.object(release, "_capture", side_effect=[""]),
             patch.object(
                 release,
-                "_capture",
+                "_capture_required",
                 side_effect=[
-                    "",
                     "",
                     (
                         f"{'f' * 40}\trefs/tags/v2.6.0\n"
@@ -395,18 +398,19 @@ class FinishReleaseTest(unittest.TestCase):
     @patch.object(release, "run")
     def test_local_only_tag_is_pushed_on_retry(self, run, verify_controls):
         expected = "a" * 40
-        with patch.object(
-            release,
-            "_capture",
-            side_effect=[
-                expected,
-                "",
-                "tag",
-                (
-                    f"{'f' * 40}\trefs/tags/v2.6.0\n"
-                    f"{expected}\trefs/tags/v2.6.0^{{}}"
-                ),
-            ],
+        with (
+            patch.object(release, "_capture", side_effect=[expected, "tag"]),
+            patch.object(
+                release,
+                "_capture_required",
+                side_effect=[
+                    "",
+                    (
+                        f"{'f' * 40}\trefs/tags/v2.6.0\n"
+                        f"{expected}\trefs/tags/v2.6.0^{{}}"
+                    ),
+                ],
+            ),
         ):
             release.ensure_release_tag("v2.6.0", expected)
 
@@ -652,33 +656,12 @@ class PromoteReleaseTablesTest(unittest.TestCase):
         run.assert_not_called()
 
 
-class GateSummaryTest(unittest.TestCase):
-    def test_it_reads_every_suite_summary_from_the_log(self):
-        log = (
-            "Ran 334 tests in 81.300s\nOK\n...\n"
-            "Ran 2324 tests in 906.639s\nOK (skipped=4)\n"
-            "validated SBOM of 178 components\n"
-            "7 authenticated menu routes returned 200\n"
-        )
-        summary = release._gate_summary(log)
-        self.assertEqual(summary["test_runs"], [334, 2324])
-        self.assertEqual(summary["tests_total"], 2658)
-        self.assertFalse(summary["failed"])
-        self.assertEqual(summary["sbom_components"], 178)
-        self.assertEqual(summary["routes"], 7)
-
-    def test_a_failed_suite_is_visible(self):
-        summary = release._gate_summary("Ran 5 tests in 1s\nFAILED (failures=2)\n")
-        self.assertTrue(summary["failed"])
-        self.assertEqual(summary["verdicts"], ["FAILED"])
-
-
 class EvidenceCommandTest(unittest.TestCase):
     ENVIRONMENT = {
         "FORWARD_NETBOX_DOCKER_PROJECT": "forward-netbox-release-gate",
         "FORWARD_NETBOX_POSTGRES_DATA_PATH": "netbox-postgres-data",
         "FORWARD_NETBOX_WORKER_AUTORELOAD": "0",
-        "NETBOX_VER": "v4.7.4",
+        "NETBOX_VER": "v4.8.0-beta1",
         "FORWARD_NETBOX_HOST_PORT": "18080",
         "NETBOX_URL": "http://127.0.0.1:18080",
         "HOME": "/nowhere",
@@ -690,7 +673,7 @@ class EvidenceCommandTest(unittest.TestCase):
             command,
             "rtk env FORWARD_NETBOX_DOCKER_PROJECT=forward-netbox-release-gate "
             "FORWARD_NETBOX_POSTGRES_DATA_PATH=netbox-postgres-data "
-            "FORWARD_NETBOX_WORKER_AUTORELOAD=0 NETBOX_VER=v4.7.4 invoke ci",
+            "FORWARD_NETBOX_WORKER_AUTORELOAD=0 NETBOX_VER=v4.8.0-beta1 invoke ci",
         )
 
     def test_the_artifact_command_carries_the_pair_and_nothing_foreign(self):
@@ -715,23 +698,29 @@ class RenderReleaseAuthorizationTest(unittest.TestCase):
         environment = EvidenceCommandTest.ENVIRONMENT
         record = {
             "version": "2.9.2",
-            "netbox_version": "4.7.4",
-            "branching_version": "1.2.3",
+            "netbox_version": "4.8.0-beta1",
+            "branching_version": "1.3.0b1",
             "python_version": "3.14",
             "wheel": "forward_netbox-2.9.2-py3-none-any.whl",
             "gate": {
                 "command": release._evidence_command("ci", environment, with_url=False),
                 "exit_status": 0,
-                "test_runs": [334, 70, 2324],
-                "tests_total": 2728,
             },
             "artifact": {
                 "command": release._evidence_command(
                     "artifact-test", environment, with_url=True
                 ),
                 "exit_status": 0,
-                "sbom_components": 178,
+            },
+            "evidence": {
+                "suites": {
+                    "harness-test": {"run": 334, "skipped": 0, "failed": 0},
+                    "test-ci": {"run": 2324, "skipped": 4, "failed": 0},
+                },
                 "routes": 7,
+                "components": 178,
+                "journeys": {"passed": 13, "required": 13},
+                "degradations": [],
             },
         }
         record.update(overrides)
@@ -851,6 +840,12 @@ class UnattendedFinishTest(unittest.TestCase):
         "_checkout_merged_main",
         "stage_anchor",
     )
+
+    def setUp(self):
+        # the signing preflight has its own tests (test_release_signing_preflight)
+        patcher = patch.object(release, "signing_preflight")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _patched(self):
         calls = []
@@ -1069,6 +1064,12 @@ class StageAuthorizeTest(unittest.TestCase):
             ),
             patch.object(release, "_checkout_merged_main", return_value="e" * 40),
             patch.object(release, "_release_plan_path", return_value=plan),
+            # signing is covered by test_release_attest_evidence; here the plan only gains
+            # the authorization section
+            patch.object(
+                release, "attest_evidence", side_effect=lambda text, **k: text
+            ),
+            patch.object(release, "attestation_inputs", return_value=({}, "tool")),
             patch.object(
                 release, "run", side_effect=lambda cmd, **k: calls.append(cmd)
             ),
@@ -1087,6 +1088,25 @@ class StageAuthorizeTest(unittest.TestCase):
         )
         self.assertTrue(any("release: authorize v2.9.2" in c for c in joined))
         self.assertTrue(any("check_release_authorization.py" in c for c in joined))
+
+    def test_a_refused_signing_leaves_the_checkout_alone(self):
+        calls = []
+        with (
+            patch.object(
+                release, "read_evidence_record", return_value={"version": "2.9.2"}
+            ),
+            patch.object(release, "_checkout_merged_main", return_value="e" * 40),
+            patch.object(
+                release, "_release_plan_path", return_value=Path("/nonexistent")
+            ),
+            patch.object(Path, "read_text", return_value="# plan\n"),
+            patch.object(
+                release, "run", side_effect=lambda cmd, **k: calls.append(cmd)
+            ),
+        ):
+            with self.assertRaises(release.ReleaseError):
+                release.stage_authorize("2.9.2")
+        self.assertEqual(calls, [])
 
     def test_it_refuses_to_authorize_twice(self):
         with self.assertRaisesRegex(release.ReleaseError, "already carries"):
@@ -1261,6 +1281,7 @@ class StageIdempotencyTest(unittest.TestCase):
             patch.object(release, "run", side_effect=lambda c, **k: commands.append(c)),
             patch.object(release, "wait_for_required_workflows", return_value=True),
             patch.object(release, "_assert_release_head"),
+            patch.object(release, "signing_preflight"),
         ):
             release.stage_publish("3.0.0")
 
@@ -1286,6 +1307,7 @@ class StageIdempotencyTest(unittest.TestCase):
             patch.object(release, "run", side_effect=lambda c, **k: commands.append(c)),
             patch.object(release, "wait_for_required_workflows", return_value=True),
             patch.object(release, "_assert_release_head"),
+            patch.object(release, "signing_preflight"),
         ):
             release.stage_publish("3.0.0")
 

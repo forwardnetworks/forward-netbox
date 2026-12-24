@@ -22,6 +22,8 @@ from django.urls import reverse
 from forward_netbox import views
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
+from forward_netbox.utilities import operator_payloads
 from forward_netbox.utilities.cleanup_checklist import cleanup_items
 
 OSPF_INTERFACE = "netbox_routing.ospfinterface"
@@ -43,6 +45,7 @@ def _ospf_on(device):
 class _Base(TestCase):
     def setUp(self):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="op-src",
             type="saas",
             url="https://fwd.app",
@@ -153,7 +156,9 @@ class ConfirmationPageTest(_Base):
 
 class LastResultPayloadTest(_Base):
     def test_no_job_is_not_available(self):
-        self.assertFalse(views._unmanaged_delete_payload(self.sync)["available"])
+        self.assertFalse(
+            operator_payloads.unmanaged_delete_payload(self.sync)["available"]
+        )
 
     def test_held_devices_are_reported_with_the_next_step(self):
         held = self._device("op-held")
@@ -165,7 +170,7 @@ class LastResultPayloadTest(_Base):
             release_routing=False,
         )
 
-        payload = views._unmanaged_delete_payload(self.sync, with_names=True)
+        payload = operator_payloads.unmanaged_delete_payload(self.sync, with_names=True)
 
         self.assertTrue(payload["available"])
         self.assertEqual(payload["values"]["deleted"], 2)
@@ -182,7 +187,7 @@ class LastResultPayloadTest(_Base):
             protected_by_device={str(held.pk): {OSPF_INTERFACE: 1}},
         )
 
-        payload = views._unmanaged_delete_payload(self.sync)
+        payload = operator_payloads.unmanaged_delete_payload(self.sync)
 
         self.assertEqual(
             payload["held"], [{"pk": held.pk, "held_by": {OSPF_INTERFACE: 1}}]
@@ -199,7 +204,7 @@ class LastResultPayloadTest(_Base):
             protected_by_model={"netbox_routing.bgpscope": 20, OSPF_INTERFACE: 10},
         )
 
-        payload = views._unmanaged_delete_payload(self.sync)
+        payload = operator_payloads.unmanaged_delete_payload(self.sync)
 
         self.assertTrue(payload["legacy"])
         self.assertEqual(payload["next_step"], "legacy")
@@ -215,7 +220,7 @@ class LastResultPayloadTest(_Base):
             refused_device_pks_by_reason={"over_cap": [1, 2, 3], "not_absent": [9]},
         )
 
-        payload = views._unmanaged_delete_payload(self.sync)
+        payload = operator_payloads.unmanaged_delete_payload(self.sync)
 
         self.assertEqual(payload["values"]["over_cap"], 3)
         self.assertEqual(payload["values"]["refused"], 1)
@@ -223,13 +228,15 @@ class LastResultPayloadTest(_Base):
     def test_the_figures_are_in_ui_figures_under_the_cards_labels(self):
         self._job(pruned_device_count=3)
 
-        payload = views._unmanaged_delete_payload(self.sync)
+        payload = operator_payloads.unmanaged_delete_payload(self.sync)
 
         labels = [item["label"] for item in payload["ui_figures"]]
-        self.assertEqual(labels, [label for label, _ in views.UNMANAGED_DELETE_FIGURES])
+        self.assertEqual(
+            labels, [label for label, _ in operator_payloads.UNMANAGED_DELETE_FIGURES]
+        )
         self.assertTrue(
             all(
-                item["card"] == views.UNMANAGED_DELETE_CARD
+                item["card"] == operator_payloads.UNMANAGED_DELETE_CARD
                 for item in payload["ui_figures"]
             )
         )
@@ -242,7 +249,7 @@ class LastResultPayloadTest(_Base):
         )
         gone.delete()
 
-        payload = views._unmanaged_delete_payload(self.sync)
+        payload = operator_payloads.unmanaged_delete_payload(self.sync)
 
         self.assertEqual(payload["values"]["still_in_netbox"], 0)
         self.assertEqual(payload["next_step"], "")
@@ -255,7 +262,7 @@ class LastResultPayloadTest(_Base):
             release_routing=True,
         )
 
-        payload = views._unmanaged_delete_payload(self.sync)
+        payload = operator_payloads.unmanaged_delete_payload(self.sync)
 
         self.assertEqual(payload["next_step"], "other_records")
 
@@ -318,10 +325,10 @@ class ChecklistTest(TestCase):
 class BundleSurveyTest(_Base):
     def _survey(self, report):
         with (
-            patch.object(views, "_latest_scope_reconciliation_job", return_value=None),
+            patch.object(views, "latest_scope_reconciliation_job", return_value=None),
             patch.object(
                 views,
-                "_scope_reconciliation_payload",
+                "scope_reconciliation_payload",
                 return_value=(report, None, None),
             ),
         ):

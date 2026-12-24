@@ -5,6 +5,7 @@ from django.test import TestCase
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.query_fetch import ForwardQueryContext
 from forward_netbox.utilities.query_fetch_execution import ForwardQueryFetcher
 
@@ -16,6 +17,7 @@ class ScopeMatchedTagsResolveTest(TestCase):
 
     def _fetcher(self, client):
         source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name=f"smt-src-{ForwardSource.objects.count()}",
             type="saas",
             url="https://fwd.app",

@@ -12,6 +12,7 @@ from ipam.models import IPAddress
 
 from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 from forward_netbox.utilities.primary_ip_audit import audit_primary_ip_resolution
 
 
@@ -30,6 +31,7 @@ class _FakeClient:
 class PrimaryIpAuditTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="pip-source",
             type="saas",
             url="https://fwd.app",

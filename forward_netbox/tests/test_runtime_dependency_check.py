@@ -23,18 +23,24 @@ class RuntimeDependencyCheckTest(SimpleTestCase):
         self.assertIsNotNone(_resolved_branching_version())
 
     def test_plugin_config_version_matches_package_release(self):
-        self.assertEqual(NetboxForwardConfig.version, "3.0.19")
+        self.assertEqual(NetboxForwardConfig.version, "26.12.0")
+
+    def on_netbox_4_8(self):
+        patcher = patch("forward_netbox._netbox_version", return_value="4.8.0")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_exact_runtime_passes(self):
         _check_runtime_dependencies()
 
     def test_rejects_version_that_is_not_exact(self):
-        # 1.2 is the supported series now, so the versions either side of it are
-        # what must be refused. 1.1.x is the branching line for NetBox 4.6 and
-        # cannot run on 4.7 at all; loading against it would be the worst kind
-        # of failure, since the plugin would start and the merge internals it
+        # 1.3 is the supported series now, so the versions either side of it are
+        # what must be refused. 1.2.x is the branching line for NetBox 4.7 and
+        # cannot run on 4.8; loading against it would be the worst kind of
+        # failure, since the plugin would start and the merge internals it
         # reaches into would differ underneath.
-        for version in ("1.0.4", "1.1.3", "1.3.0", None):
+        self.on_netbox_4_8()
+        for version in ("1.0.4", "1.1.3", "1.2.5", "1.4.0", None):
             with self.subTest(branching=version):
                 with patch(
                     "forward_netbox._resolved_branching_version", return_value=version
@@ -43,11 +49,12 @@ class RuntimeDependencyCheckTest(SimpleTestCase):
                         _check_runtime_dependencies()
 
     def test_accepts_the_supported_series_including_a_prerelease(self):
-        # 3.0 ships against 1.2.0 final. The prerelease stays in this list on
+        # 26.12.0 ships against 1.3.0b1, a pre-release. It stays in this list on
         # purpose: `series_matches` accepts it by prefix, and anyone who
         # installed the beta before final shipped must not be locked out by a
         # version check that only ever saw release strings.
-        for version in ("1.2.0b1", "1.2.0", "1.2.4"):
+        self.on_netbox_4_8()
+        for version in ("1.3.0b1", "1.3.0", "1.3.4"):
             with self.subTest(branching=version):
                 with patch(
                     "forward_netbox._resolved_branching_version", return_value=version

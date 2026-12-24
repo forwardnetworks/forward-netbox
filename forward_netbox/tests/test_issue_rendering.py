@@ -11,11 +11,13 @@ from forward_netbox.models import ForwardSource
 from forward_netbox.models import ForwardSync
 from forward_netbox.models import ForwardValidationRun
 from forward_netbox.tables import ForwardIngestionIssueTable
+from forward_netbox.tests.tenancy_fixtures import default_tenant
 
 
 class ForwardIngestionIssueRenderingTest(TestCase):
     def setUp(self):
         self.source = ForwardSource.objects.create(
+            tenant=default_tenant(),
             name="source-rendering",
             type="saas",
             url="https://fwd.app",
