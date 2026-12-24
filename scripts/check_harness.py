@@ -1099,7 +1099,7 @@ BRANCHING_PIN_FILES = (
 def _check_readme_runtime_claim(failures: list[str]) -> None:
     """The README says the current release is TESTED on the declared runtime, never that it supports it.
 
-    Only the current release's own claims are read: the `Requires` line, the candidate
+    Only the current release's own claims are read: the `Requires` line, the release
     paragraph and the current table row. Earlier releases keep the series they shipped on.
     """
     path = REPO_ROOT / "README.md"
@@ -1115,7 +1115,7 @@ def _check_readme_runtime_claim(failures: list[str]) -> None:
     claims = []
     for label, pattern in (
         ("Requires line", r"^- \*\*Requires:\*\*.*$"),
-        ("release candidate paragraph", r"^The `[0-9.]+` release candidate .*$"),
+        ("release paragraph", r"^The `[0-9.]+` release (?:candidate )?(?:requires|is tested on) .*$"),
         ("current release row", r"^\| `v26[0-9.]*` \|.*$"),
     ):
         match = re.search(pattern, text, re.MULTILINE)
