@@ -6,6 +6,7 @@
       {% trans "Found by asking Forward with read-only calls, never from a licence table." %}
     </p>
     {% if capabilities %}
+      <div class="table-responsive" tabindex="0">
       <table class="table table-hover attr-table">
         {% for label, text, available in capabilities %}
           <tr>
@@ -14,6 +15,7 @@
           </tr>
         {% endfor %}
       </table>
+      </div>
     {% endif %}
     <form method="post" action="{% url 'plugins:forward_netbox:forwardchange_capabilities' pk=object.pk %}">
       {% csrf_token %}

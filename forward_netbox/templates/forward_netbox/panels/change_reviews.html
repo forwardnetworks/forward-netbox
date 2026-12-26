@@ -7,6 +7,7 @@
     {# the CLOSURE, which is where the branch actually merges. A PROCEED #}
     {# verdict opens that gate rather than walking through it. #}
     {% if reviews %}
+      <div class="table-responsive" tabindex="0">
       <table class="table table-hover">
         {% for review in reviews %}
           <tr>
@@ -23,6 +24,7 @@
           </tr>
         {% endfor %}
       </table>
+      </div>
     {% else %}
       <p class="text-muted">{% trans "No reviews yet." %}</p>
     {% endif %}

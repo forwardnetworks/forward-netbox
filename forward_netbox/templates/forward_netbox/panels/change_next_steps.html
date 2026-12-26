@@ -3,6 +3,7 @@
   <h5 class="card-header">{% trans "Next steps" %}</h5>
   <div class="card-body">
     {% if transitions %}
+      <div class="table-responsive" tabindex="0">
       <table class="table table-hover">
         {% for transition in transitions %}
           <tr>
@@ -21,6 +22,7 @@
           </tr>
         {% endfor %}
       </table>
+      </div>
     {% else %}
       <p class="text-muted mb-0">{% trans "This change is finished; there is nowhere further to go." %}</p>
     {% endif %}

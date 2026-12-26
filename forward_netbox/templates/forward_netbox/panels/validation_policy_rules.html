@@ -4,6 +4,7 @@
   <h5 class="card-header">{% trans "Rules" %}</h5>
   <div class="card-body">
     {% if rules %}
+      <div class="table-responsive" tabindex="0">
       <table class="table table-hover">
         <thead>
           <tr>
@@ -12,7 +13,7 @@
             <th>{% trans "Category" %}</th>
             <th>{% trans "Severity" %}</th>
             <th>{% trans "Enabled" %}</th>
-            <th></th>
+            <th><span class="visually-hidden">{% trans "Actions" %}</span></th>
           </tr>
         </thead>
         {% for rule in rules %}
@@ -33,6 +34,7 @@
           </tr>
         {% endfor %}
       </table>
+      </div>
     {% else %}
       <p class="text-muted">{% trans "No rules yet: a policy with no rules checks nothing." %}</p>
     {% endif %}

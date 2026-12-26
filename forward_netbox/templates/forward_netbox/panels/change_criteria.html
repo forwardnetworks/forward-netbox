@@ -6,6 +6,7 @@
       {% trans "Each criterion is an NQE query and what to expect of it. It is bound to a committed query version before anything is measured, and cannot change once evidence exists." %}
     </p>
     {% if criteria %}
+      <div class="table-responsive" tabindex="0">
       <table class="table table-hover">
         {% for criterion in criteria %}
           <tr>
@@ -36,6 +37,7 @@
           </tr>
         {% endfor %}
       </table>
+      </div>
     {% else %}
       <p class="text-muted">{% trans "No criteria yet." %}</p>
     {% endif %}

@@ -2,6 +2,7 @@
 <div class="card">
   <h5 class="card-header">{% trans "Policy" %}</h5>
   <div class="card-body">
+    <div class="table-responsive" tabindex="0">
     <table class="table table-hover attr-table">
       <tr>
         <th scope="row">{% trans "Enabled" %}</th>
@@ -20,5 +21,6 @@
         <td>{{ object.run_on_submission|yesno:"Yes,No" }}</td>
       </tr>
     </table>
+    </div>
   </div>
 </div>

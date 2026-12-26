@@ -83,7 +83,14 @@ export default {
       const overflow = h.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth");
       if (overflow > 0) {
         if (baseline.overflow390.includes(key)) usedOverflow.add(key);
-        else failures.push(`${key}: scrolls sideways by ${overflow}px at 390px`);
+        else {
+          // Name what sticks out, so the failure can be fixed without a browser.
+          const widest = h.evaluate(`[...document.querySelectorAll("body *")]
+            .filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1
+              && !e.closest(".table-responsive"))
+            .slice(0, 4).map((e) => e.outerHTML.slice(0, 120)).join(" | ")`);
+          failures.push(`${key}: scrolls sideways by ${overflow}px at 390px: ${widest}`);
+        }
       }
       report.push({ path: key, overflow, rules: info.violations.map((v) => v.id) });
       writeFileSync(path.join(h.artifactDir, "page-audit.json"), JSON.stringify({ report, failures }, null, 1));

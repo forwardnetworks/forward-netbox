@@ -3,16 +3,16 @@ import uuid
 
 from core.choices import JobStatusChoices
 from core.models import Job
-from django.contrib.auth import get_user_model
-from django.contrib.contenttypes.models import ContentType
-from django.core.management.base import BaseCommand
-from django.core.management.base import CommandError
-from django.utils import timezone
 from dcim.models import Device
 from dcim.models import DeviceRole
 from dcim.models import DeviceType
 from dcim.models import Manufacturer
 from dcim.models import Site
+from django.contrib.auth import get_user_model
+from django.contrib.contenttypes.models import ContentType
+from django.core.management.base import BaseCommand
+from django.core.management.base import CommandError
+from django.utils import timezone
 from tenancy.models import Tenant
 
 from forward_netbox.ports.choices import forward_configured_models

@@ -6,6 +6,7 @@
     <p class="text-muted small">
       {% trans "Attested, not measured. Nothing here can observe the network being changed, so this is a human claim about when it happened." %}
     </p>
+    <div class="table-responsive" tabindex="0">
     <table class="table table-hover attr-table">
       <tr>
         <th scope="row">{% trans "When" %}</th>
@@ -20,6 +21,7 @@
         <td>{{ object.applied_ref|placeholder }}</td>
       </tr>
     </table>
+    </div>
     {% if perms.forward_netbox.change_forwardchange and object.state == 'approved' %}
       <form method="post" class="d-flex gap-2" action="{% url 'plugins:forward_netbox:forwardchange_attest_applied' pk=object.pk %}">
         {% csrf_token %}

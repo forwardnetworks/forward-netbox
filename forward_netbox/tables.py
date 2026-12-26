@@ -184,6 +184,8 @@ class ForwardDeviceAnalysisTable(NetBoxTable):
     device = tables.Column(linkify=True)
     sync = tables.Column(linkify=True)
     reachable = columns.BooleanColumn()
+    # The one way from this list to the analysis itself.
+    blast_radius = tables.Column(linkify=lambda record: record.get_absolute_url())
     # Read-only overlay: no edit view, so only offer delete in the row actions.
     actions = columns.ActionsColumn(actions=("delete",))
 
