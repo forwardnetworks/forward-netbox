@@ -38,7 +38,7 @@
             <i class="mdi mdi-link-variant" aria-hidden="true"></i>&nbsp;{% trans "Resolve to Query ID" %}
           </button>
         </form>
-        <form method="post" action="{% url 'plugins:forward_netbox:forwardsync_publish_bundled_queries' pk=object.pk %}" class="d-flex align-items-center gap-2">
+        <form method="post" action="{% url 'plugins:forward_netbox:forwardsync_publish_bundled_queries' pk=object.pk %}" class="d-flex flex-wrap align-items-center gap-2 mw-100">
           {% csrf_token %}
           <label class="visually-hidden" for="detail-query-directory">{% trans "Forward query folder" %}</label>
           <input id="detail-query-directory" name="query_directory" class="form-control form-control-sm" type="text" value="/forward_netbox_validation/" aria-label="{% trans 'Forward query folder' %}">

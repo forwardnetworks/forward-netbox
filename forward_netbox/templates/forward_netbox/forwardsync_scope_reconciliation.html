@@ -74,7 +74,7 @@
   </div>
 </div>
 <div class="row mb-3">
-  <div class="col col-md-6">
+  <div class="col-12 col-md-6">
     <div class="card">
       <h5 class="card-header">{% trans "Device Scope Reconciliation" %}</h5>
       <div class="card-body">
@@ -237,7 +237,7 @@
       </div>
     </div>
   </div>
-  <div class="col col-md-6">
+  <div class="col-12 col-md-6">
     <div class="card" id="out-of-scope-sample">
       <h5 class="card-header">{% trans "Out-of-Scope Sample" %}</h5>
       <div class="card-body">
@@ -299,7 +299,7 @@
   </div>
 </div>
 <div class="row mt-3">
-  <div class="col col-md-6">
+  <div class="col-12 col-md-6">
     <div class="card">
       <h5 class="card-header">{% trans "Post-Upgrade Catalog Reconciliation" %}</h5>
       <div class="card-body">
@@ -374,7 +374,7 @@
       </div>
     </div>
   </div>
-  <div class="col col-md-6">
+  <div class="col-12 col-md-6">
     <div class="card">
       <h5 class="card-header">{% trans "Review Candidates" %}</h5>
       <div class="card-body">
@@ -410,7 +410,7 @@
   </div>
 </div>
 <div class="row mt-3">
-  <div class="col col-md-6">
+  <div class="col-12 col-md-6">
     <div class="card">
       <h5 class="card-header">{% trans "Backfill Reason Breakdown" %}</h5>
       <div class="card-body">
@@ -430,7 +430,7 @@
       </div>
     </div>
   </div>
-  <div class="col col-md-6">
+  <div class="col-12 col-md-6">
     <div class="card" id="backfilled-sample">
       <h5 class="card-header">{% trans "Tagged-but-Backfilled Sample" %}</h5>
       <div class="card-body">
@@ -465,7 +465,7 @@
 </div>
 {% if catalogue_cleanup.entry_count %}
 <div class="row mt-3">
-  <div class="col col-md-12">
+  <div class="col-12 col-md-12">
     <div class="card" id="routing-policy-outside-scope">
       <h5 class="card-header">{% trans "Routing Policy Outside Scope" %}</h5>
       <div class="card-body">
@@ -494,7 +494,7 @@
 </div>
 {% endif %}
 <div class="row mt-3">
-  <div class="col col-md-12">
+  <div class="col-12 col-md-12">
     <div class="card" id="stale-device-rows">
       <h5 class="card-header">{% trans "Stale Rows Forward No Longer Returns" %}</h5>
       <div class="card-body">
@@ -579,7 +579,7 @@
 </div>
 {% if unmanaged_delete.available %}
 <div class="row mt-3">
-  <div class="col col-md-12">
+  <div class="col-12 col-md-12">
     <div class="card" id="unmanaged-delete">
       <h5 class="card-header">{% trans "Unmanaged Delete: Last Result" %}</h5>
       <div class="card-body">
@@ -627,7 +627,7 @@
 {% endif %}
 {% if site_rules.available %}
 <div class="row mt-3">
-  <div class="col col-md-12">
+  <div class="col-12 col-md-12">
     <div class="card" id="site-rules">
       <h5 class="card-header">{% trans "Site Mapping Rules" %}</h5>
       <div class="card-body">
@@ -667,7 +667,7 @@
 </div>
 {% endif %}
 <div class="row mt-3">
-  <div class="col col-md-12">
+  <div class="col-12 col-md-12">
     <div class="card" id="platform-restore">
       <h5 class="card-header">{% trans "Platforms a Sync Run Blanked" %}</h5>
       <div class="card-body">
@@ -735,7 +735,7 @@
 </div>
 {% if site_relabel_pairs.available and site_relabel_pairs.pair_count or site_relabel_pairs.available and site_relabel_pairs.held_count %}
 <div class="row mt-3">
-  <div class="col col-md-12">
+  <div class="col-12 col-md-12">
     <div class="card" id="site-relabel-duplicates">
       <h5 class="card-header">{% trans "Site-Relabel Duplicates" %}</h5>
       <div class="card-body">
@@ -795,7 +795,7 @@
 {% endif %}
 {% if payload.unmanaged.untagged_total %}
 <div class="row mt-3">
-  <div class="col col-md-6">
+  <div class="col-12 col-md-6">
     <div class="card">
       <h5 class="card-header" id="uncovered-owned">{% trans "Uncovered, Created by This Sync" %}</h5>
       <div class="card-body">
@@ -899,7 +899,7 @@
       </div>
     </div>
   </div>
-  <div class="col col-md-6">
+  <div class="col-12 col-md-6">
     <div class="card">
       <h5 class="card-header" id="uncovered-unclaimed">{% trans "Not Managed by This Sync" %}</h5>
       <div class="card-body">

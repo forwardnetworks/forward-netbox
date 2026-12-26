@@ -43,8 +43,8 @@ CARD_HEADING = re.compile(
 )
 ANY_CARD_HEADING = re.compile(r'class="card-header')
 # A card the page pulls in from another template, or a raw-data card titled in the
-# include: `{% include '...configcontext_data.html' with title="Model Results" %}`.
-INCLUDE_TITLE = re.compile(r"configcontext_data\.html' with title=\"([^\"]+)\"")
+# include: `{% include '...data_panel.html' with title="Model Results" %}`.
+INCLUDE_TITLE = re.compile(r"data_panel\.html' with title=\"([^\"]+)\"")
 INCLUDE = re.compile(r"{% include 'forward_netbox/partials/([\w]+\.html)'")
 PARTIALS = TEMPLATES / "partials"
 
@@ -367,7 +367,9 @@ class BundleMatchesPagesTest(TestCase):
         text = self.client.get(url).content.decode()
         rows = {}
         for label, cell in re.findall(
-            r'<th[^>]*scope="row"[^>]*>(.*?)</th>\s*<td[^>]*>(.*?)</td>', text, re.S
+            r'<th(?![^>]*data-summary)[^>]*scope="row"[^>]*>(.*?)</th>\s*<td[^>]*>(.*?)</td>',
+            text,
+            re.S,
         ):
             label = html.unescape(re.sub(r"<[^>]+>", "", label)).strip()
             rows.setdefault(label, []).append(

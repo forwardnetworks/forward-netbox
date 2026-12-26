@@ -91,7 +91,7 @@
     {# bundle is repetitive JSON, so deflate takes it down by roughly an     #}
     {# order of magnitude. A password switches the archive to AES rather     #}
     {# than plain deflate.                                                   #}
-    <form action="{{ support_bundle_zip_url }}" method="post" class="d-inline-flex align-items-center gap-2">
+    <form action="{{ support_bundle_zip_url }}" method="post" class="d-inline-flex flex-wrap align-items-center gap-2">
       {% csrf_token %}
       <input
         type="password"

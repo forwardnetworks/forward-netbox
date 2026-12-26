@@ -2,6 +2,7 @@ from core.choices import JobIntervalChoices
 from dcim.models import Device
 from django import forms
 from django.contrib.contenttypes.models import ContentType
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 from netbox.forms import NetBoxModelBulkEditForm
 from netbox.forms import NetBoxModelForm
@@ -1672,7 +1673,8 @@ class ForwardSyncForm(NetBoxModelForm):
                     model_string,
                     model_string not in FORWARD_OPTIONAL_MODELS,
                 ),
-                label=model_string,
+                # The break opportunity lets a long model name wrap on a phone.
+                label=format_html("{}.<wbr>{}", *model_string.split(".", 1)),
             )
 
         self.fieldsets = [

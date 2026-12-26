@@ -1,7 +1,7 @@
 {% load i18n %}
 {% if object.blocking_reasons %}
   <div class="card">
-    {% include 'extras/inc/configcontext_data.html' with title="Blocking Reasons" data=object.blocking_reasons format="json" copyid="forward-validation-blocking-reasons" %}
+    {% include 'forward_netbox/inc/data_panel.html' with title="Blocking Reasons" data=object.blocking_reasons copyid="forward-validation-blocking-reasons" %}
   </div>
   {% if object.blocking_next_steps %}
     <div class="card">

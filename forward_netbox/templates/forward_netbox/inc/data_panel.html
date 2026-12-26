@@ -1,0 +1,13 @@
+{% load i18n %}
+{% load helpers %}
+{% load forward_netbox_data %}
+<h5 class="card-header">{{ title }}</h5>
+<div class="card-body">
+  {{ data|data_summary }}
+  <details class="mt-2">
+    <summary>JSON</summary>
+    {# Inside the toggle: copying reads the rendered text, which a closed toggle has none of. #}
+    <div class="text-end">{% copy_content copyid %}</div>
+    <pre class="mb-0" tabindex="0" id="{{ copyid }}">{{ data|data_json }}</pre>
+  </details>
+</div>

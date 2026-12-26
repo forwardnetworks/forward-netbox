@@ -73,6 +73,7 @@ function setUp(builder) {
     var input = document.createElement('input');
     input.type = 'text'; input.className = 'form-control';
     input.setAttribute('data-tag', '');
+    input.setAttribute('aria-label', 'Forward tag');
     tag.parentNode.replaceChild(input, tag);
     tag = input;
   }
@@ -199,6 +200,7 @@ function setUp(builder) {
             // Nothing to pick from: type the tag, as the builder does.
             var input = textControl(control.value, 'tag');
             input.setAttribute('data-value', '');
+            input.setAttribute('aria-label', 'Forward location or tag');
             input.addEventListener('input', writeBack);
             if (control.parentNode) { control.parentNode.replaceChild(input, control); }
             return;
@@ -218,6 +220,7 @@ function setUp(builder) {
       control = textControl(current, kindValue);
     }
     control.setAttribute('data-value', '');
+    control.setAttribute('aria-label', 'Forward location or tag');
     control.addEventListener('input', writeBack);
     control.addEventListener('change', writeBack);
     cell.appendChild(control);
@@ -225,11 +228,11 @@ function setUp(builder) {
   function addRow(rule) {
     var tr = document.createElement('tr');
     tr.setAttribute('data-rule', '');
-    tr.innerHTML = '<td><select class="form-select form-select-sm no-ts" style="min-width:11rem" data-rule-kind>' +
+    tr.innerHTML = '<td><select class="form-select form-select-sm no-ts" style="min-width:11rem" data-rule-kind aria-label="Match a device by its">' +
       '<option value="location">Forward location</option><option value="tag">Forward tag</option></select></td>' +
       '<td data-value-cell></td>' +
-      '<td><input type="text" class="form-control form-control-sm" data-rule-site placeholder="dc1" autocomplete="off"></td>' +
-      '<td><button type="button" class="btn btn-sm btn-outline-danger" data-remove title="Remove rule">&times;</button></td>';
+      '<td><input type="text" class="form-control form-control-sm" data-rule-site aria-label="NetBox site" placeholder="dc1" autocomplete="off"></td>' +
+      '<td><button type="button" class="btn btn-sm btn-outline-danger" data-remove title="Remove rule" aria-label="Remove rule">&times;</button></td>';
     var k = tr.querySelector('[data-rule-kind]');
     k.value = rule.kind;
     tr.querySelector('[data-rule-site]').setAttribute('list', fieldId + '_sites');

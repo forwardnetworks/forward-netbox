@@ -20,7 +20,7 @@
 </div>
 <div id="ingestion_poll"
      hx-swap-oob="true"
-     class="col col-md-12"
+     class="col-12 col-md-12"
      hx-get="{{ logs_url }}?stage={{ active_stage }}"
      hx-trigger="{% if polling_done %}none{% else %}every 15s{% endif %}"
      hx-target="#ingestion_logs"
