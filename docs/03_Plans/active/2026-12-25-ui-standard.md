@@ -51,3 +51,4 @@ Revert the commits. Nothing stored changes.
 
 The audit baseline, the required journey list, the release legs and the gate
 file list change in their own commit, read separately.
+`check_harness` and `gate_surface` carry that comparison.
