@@ -53,3 +53,5 @@ The audit baseline, the required journey list, the release legs and the gate
 file list change in their own commit, read separately.
 `check_harness` and `gate_surface` carry that comparison.
 The device analysis list links its blast radius to the analysis page.
+It also excuses the three change validation policy pages at 390 px: NetBox's
+page header prints the model's full name, which does not wrap.

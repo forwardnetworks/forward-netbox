@@ -12,6 +12,9 @@
   "overflow390": [
     "/plugins/forward/drift-policy/import/",
     "/plugins/forward/change-policy/import/",
-    "/plugins/forward/change-validation-policy/import/"
+    "/plugins/forward/change-validation-policy/import/",
+    "/plugins/forward/change-validation-policy/N/",
+    "/plugins/forward/change-validation-policy/N/changelog/",
+    "/plugins/forward/change-validation-policy/N/journal/"
   ]
 }
