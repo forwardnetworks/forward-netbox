@@ -12,6 +12,7 @@
       </div>
     {% endif %}
     {% if validation_runs %}
+      <div class="table-responsive" tabindex="0">
       <table class="table table-hover">
         {% for run in validation_runs %}
           <tr>
@@ -22,6 +23,7 @@
           </tr>
         {% endfor %}
       </table>
+      </div>
     {% else %}
       <p class="text-muted">{% trans "No validation runs yet." %}</p>
     {% endif %}

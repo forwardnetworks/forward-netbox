@@ -1,5 +1,5 @@
 {% if object.snapshot_info.fast_baseline_load %}
   <div class="card">
-    {% include 'extras/inc/configcontext_data.html' with title="Fast Baseline Attestation" data=object.snapshot_info.fast_baseline_load format="json" copyid="forward-ingestion-fast-baseline-attestation" %}
+    {% include 'forward_netbox/inc/data_panel.html' with title="Fast Baseline Attestation" data=object.snapshot_info.fast_baseline_load copyid="forward-ingestion-fast-baseline-attestation" %}
   </div>
 {% endif %}

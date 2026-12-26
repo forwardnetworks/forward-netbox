@@ -29,7 +29,7 @@ export default {
     await expectVisible("Health");
     await expectVisible("ui-harness-drift-policy");
     await expectVisible("latestProcessed");
-    await expectVisible("max_changes_per_staging_item");
+    await expectVisible("Max changes per staging item");
     await expectVisible("Current activity");
     assertNoHorizontalOverflow("desktop sync detail");
     evidence.screenshots.push(screenshot("desktop-sync-detail.jpg"));

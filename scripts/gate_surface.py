@@ -29,6 +29,7 @@ GATE_FILES = frozenset(
         "scripts/gate_surface.py",
         "scripts/release-legs.json",
         "scripts/ui/required-journeys.txt",
+        "scripts/ui/audit-baseline.json",
         ".github/workflows/release.yml",
         ".pre-commit-config.yaml",
     }
@@ -101,4 +102,17 @@ def check_not_removed(base, current):
                 problems.append(
                     f"{key}: {item} was declared on the base and is removed"
                 )
+    return problems
+
+
+def check_baseline_not_grown(base, current):
+    """Page-audit exceptions the change adds or widens; the baseline only shrinks."""
+    problems = []
+    for rule, pattern in current.get("rules", {}).items():
+        before = base.get("rules", {}).get(rule)
+        if before is None or not set(pattern.split("|")) <= set(before.split("|")):
+            problems.append(f"audit baseline: rule {rule} is added or widened")
+    for page in current.get("overflow390", []):
+        if page not in base.get("overflow390", []):
+            problems.append(f"audit baseline: overflow {page} is added")
     return problems

@@ -13,8 +13,9 @@ _TABLE = """
 <div class="mt-2" data-forward-site-rule-table="{field_id}" hidden>
   <table class="table table-sm align-middle mb-1">
     <thead><tr>
-      <th>Match a device by its</th><th>Forward location or tag</th>
-      <th>NetBox site</th><th></th>
+      <th class="text-body">Match a device by its</th><th class="text-body">Forward location or tag</th>
+      <th class="text-body">NetBox site</th>
+      <th><span class="visually-hidden">Remove</span></th>
     </tr></thead>
     <tbody data-rows></tbody>
   </table>
@@ -34,21 +35,24 @@ _BUILDER = """
   <div class="row g-2 align-items-end">
     <div class="col-12 col-md-3">
       <label class="form-label mb-0">Match a device by its</label>
-      <select class="form-select no-ts" style="min-width:11rem" data-kind>
+      <select class="form-select no-ts" style="min-width:11rem" data-kind
+              aria-label="Match a device by its">
         <option value="location">Forward location</option>
         <option value="tag">Forward tag</option>
       </select>
     </div>
     <div class="col-12 col-md-4">
-      <label class="form-label mb-0" data-value-label>Location (a pattern, e.g. DC01*)</label>
+      <label class="form-label mb-0" data-value-label for="{field_id}_value">Location (a pattern, e.g. DC01*)</label>
       <input type="text" class="form-control" data-location placeholder="DC01*"
+             id="{field_id}_value"
              list="{field_id}_locations" autocomplete="off">
       <datalist id="{field_id}_locations" data-location-options></datalist>
-      <select class="form-select no-ts" data-tag hidden></select>
+      <select class="form-select no-ts" data-tag hidden aria-label="Forward tag"></select>
     </div>
     <div class="col-12 col-md-3">
-      <label class="form-label mb-0">NetBox site</label>
-      <input type="text" class="form-control" data-site placeholder="dc1">
+      <label class="form-label mb-0" for="{field_id}_rule_site">NetBox site</label>
+      <input type="text" class="form-control" data-site placeholder="dc1"
+             id="{field_id}_rule_site">
     </div>
     <div class="col-12 col-md-2">
       <button type="button" class="btn btn-outline-primary w-100" data-add>Add rule</button>

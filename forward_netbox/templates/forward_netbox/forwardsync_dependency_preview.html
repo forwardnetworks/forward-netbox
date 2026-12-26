@@ -15,7 +15,7 @@
 
 {% block content %}
 <div class="row mb-3">
-  <div class="col col-md-5">
+  <div class="col-12 col-md-5">
     <div class="card">
       <h5 class="card-header">{% trans "Dependency Preview" %}</h5>
       <div class="card-body">
@@ -80,7 +80,7 @@
       </div>
     </div>
   </div>
-  <div class="col col-md-7">
+  <div class="col-12 col-md-7">
     <div class="card">
       <h5 class="card-header">{% trans "Planned Shards" %}</h5>
       <div class="table-responsive">
@@ -122,7 +122,7 @@
       {% endif %}
     </div>
     <div class="card">
-      {% include 'extras/inc/configcontext_data.html' with title="Plan Preview" data=payload format="json" copyid="forward-sync-dependency-preview" %}
+      {% include 'forward_netbox/inc/data_panel.html' with title="Plan Preview" data=payload copyid="forward-sync-dependency-preview" %}
     </div>
   </div>
 </div>

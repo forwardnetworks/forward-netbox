@@ -19,6 +19,7 @@
         <p class="text-muted">
           {% trans "Read-only checks that explain a symptom before anything is changed. An audit that reads only NetBox renders when opened; one that has to ask Forward runs as a job from its page, so opening a page never spends a query execution." %}
         </p>
+        <div class="table-responsive" tabindex="0">
         <table class="table table-hover">
           <thead>
             <tr>
@@ -55,6 +56,7 @@
             {% endfor %}
           </tbody>
         </table>
+        </div>
       </div>
     </div>
   </div>

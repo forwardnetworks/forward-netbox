@@ -3,6 +3,7 @@
 <div class="card">
   <h5 class="card-header">{% trans "Change" %}</h5>
   <div class="card-body">
+    <div class="table-responsive" tabindex="0">
     <table class="table table-hover attr-table">
       <tr>
         <th scope="row">{% trans "Reference" %}</th>
@@ -39,6 +40,7 @@
         <td>{{ object.summary|placeholder }}</td>
       </tr>
     </table>
+    </div>
     {% if perms.forward_netbox.change_forwardchange %}
       {% if transitions %}
         <p class="text-muted small mb-1">{% trans "Move this change on:" %}</p>

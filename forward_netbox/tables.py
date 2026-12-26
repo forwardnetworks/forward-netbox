@@ -184,6 +184,8 @@ class ForwardDeviceAnalysisTable(NetBoxTable):
     device = tables.Column(linkify=True)
     sync = tables.Column(linkify=True)
     reachable = columns.BooleanColumn()
+    # The one way from this list to the analysis itself.
+    blast_radius = tables.Column(linkify=lambda record: record.get_absolute_url())
     # Read-only overlay: no edit view, so only offer delete in the row actions.
     actions = columns.ActionsColumn(actions=("delete",))
 
@@ -402,10 +404,11 @@ class ForwardIngestionIssueTable(NetBoxTable):
 
     def _render_json(self, value):
         payload = json_safe_value(value or {})
-        return format_html(
-            "<code>{}</code>",
-            json.dumps(payload, sort_keys=True, separators=(",", ":")),
+        text = ", ".join(
+            f"{key}: {item if isinstance(item, str) else json.dumps(item)}"
+            for key, item in sorted(payload.items())
         )
+        return format_html('<span class="text-break">{}</span>', text or "—")
 
     def render_coalesce_fields(self, value):
         return self._render_json(value)

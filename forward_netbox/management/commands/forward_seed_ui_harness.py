@@ -3,6 +3,11 @@ import uuid
 
 from core.choices import JobStatusChoices
 from core.models import Job
+from dcim.models import Device
+from dcim.models import DeviceRole
+from dcim.models import DeviceType
+from dcim.models import Manufacturer
+from dcim.models import Site
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
@@ -14,8 +19,25 @@ from forward_netbox.ports.choices import forward_configured_models
 from forward_netbox.ports.choices import ForwardSourceDeploymentChoices
 from forward_netbox.ports.choices import ForwardSourceStatusChoices
 from forward_netbox.ports.choices import ForwardSyncStatusChoices
+from forward_netbox.ports.choices import ForwardValidationEngineChoices
+from forward_netbox.ports.choices import ForwardValidationResultStatusChoices
 from forward_netbox.ports.choices import ForwardValidationStatusChoices
 from forward_netbox.ports.forward_api import LATEST_PROCESSED_SNAPSHOT
+from forward_netbox.ports.models import ForwardChange
+from forward_netbox.ports.models import ForwardChangeApprovalRule
+from forward_netbox.ports.models import ForwardChangeComment
+from forward_netbox.ports.models import ForwardChangeCommentReply
+from forward_netbox.ports.models import ForwardChangeCriterion
+from forward_netbox.ports.models import ForwardChangeDevice
+from forward_netbox.ports.models import ForwardChangePolicy
+from forward_netbox.ports.models import ForwardChangePolicyRule
+from forward_netbox.ports.models import ForwardChangeProposal
+from forward_netbox.ports.models import ForwardChangeReview
+from forward_netbox.ports.models import ForwardChangeValidationPolicy
+from forward_netbox.ports.models import ForwardChangeValidationResult
+from forward_netbox.ports.models import ForwardChangeValidationRule
+from forward_netbox.ports.models import ForwardChangeValidationRun
+from forward_netbox.ports.models import ForwardDeviceAnalysis
 from forward_netbox.ports.models import ForwardDriftPolicy
 from forward_netbox.ports.models import ForwardIngestion
 from forward_netbox.ports.models import ForwardIngestionIssue
@@ -98,6 +120,7 @@ class Command(BaseCommand):
             validation_run=validation_run,
         )
         self._ensure_ownership_reconciliation(ingestion)
+        self._ensure_change_records(source=source, sync=sync, user=user)
         self._ensure_dependency_preview(
             sync=sync,
             user=user,
@@ -341,6 +364,83 @@ class Command(BaseCommand):
                     "completed_at": now,
                 },
             )
+
+    def _ensure_change_records(self, *, source, sync, user):
+        """One of each change-control and analysis object, so its pages have content."""
+        manufacturer = Manufacturer.objects.get_or_create(
+            slug="forward-fixture", defaults={"name": "Forward fixture"}
+        )[0]
+        device = Device.objects.get_or_create(
+            name="ui-harness-device",
+            defaults={
+                "site": Site.objects.get_or_create(
+                    slug="ui-harness-site", defaults={"name": "ui-harness-site"}
+                )[0],
+                "role": DeviceRole.objects.get_or_create(
+                    slug="forward-fixture", defaults={"name": "Forward fixture"}
+                )[0],
+                "device_type": DeviceType.objects.get_or_create(
+                    slug="forward-fixture",
+                    manufacturer=manufacturer,
+                    defaults={"model": "Forward fixture"},
+                )[0],
+            },
+        )[0]
+        ForwardDeviceAnalysis.objects.get_or_create(
+            sync=sync,
+            device=device,
+            defaults={"cve_count": 1, "cve_ids": ["CVE-2000-0000"]},
+        )
+        policy = ForwardChangePolicy.objects.get_or_create(name="ui-harness-policy")[0]
+        ForwardChangePolicyRule.objects.get_or_create(
+            policy=policy, tag_slug="ui-harness"
+        )
+        ForwardChangeApprovalRule.objects.get_or_create(
+            policy=policy, name="ui-harness-reviewers", defaults={"any_reviewer": True}
+        )
+        change = ForwardChange.objects.get_or_create(
+            source=source,
+            title="ui-harness-change",
+            defaults={"requester": user, "summary": "Synthetic change."},
+        )[0]
+        ForwardChangeDevice.objects.get_or_create(change=change, device=device)
+        ForwardChangeProposal.objects.get_or_create(
+            change=change, target=device.name, defaults={"body": "no shutdown"}
+        )
+        ForwardChangeCriterion.objects.get_or_create(
+            change=change, name="ui-harness-criterion"
+        )
+        ForwardChangeReview.objects.get_or_create(change=change, reviewer=user)
+        comment = ForwardChangeComment.objects.get_or_create(
+            change=change, author=user, body="Synthetic comment."
+        )[0]
+        ForwardChangeCommentReply.objects.get_or_create(
+            comment=comment, author=user, body="Synthetic reply."
+        )
+        validation_policy = ForwardChangeValidationPolicy.objects.get_or_create(
+            name="ui-harness-validation-policy"
+        )[0]
+        rule = ForwardChangeValidationRule.objects.get_or_create(
+            policy=validation_policy,
+            name="ui-harness-rule",
+            defaults={"engine": ForwardValidationEngineChoices.NQE},
+        )[0]
+        run = ForwardChangeValidationRun.objects.get_or_create(
+            change=change,
+            policy=validation_policy,
+            defaults={"score": 90, "summary": {"passed": 1}},
+        )[0]
+        ForwardChangeValidationResult.objects.get_or_create(
+            run=run,
+            rule=rule,
+            check_name="ui-harness-check-with-a-long-name",
+            defaults={
+                "engine": rule.engine,
+                "device_name": device.name,
+                "status": ForwardValidationResultStatusChoices.PASS,
+                "message": "Synthetic result message for the page audit.",
+            },
+        )
 
     def _ensure_dependency_preview(self, *, sync, user, snapshot_id):
         content_type = ContentType.objects.get_for_model(ForwardSync)

@@ -42,6 +42,7 @@
     "site-rules-save",
     "nqe-map-forms",
     "mobile",
-    "support-bundle"
+    "support-bundle",
+    "page-audit"
   ]
 }

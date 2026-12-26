@@ -547,6 +547,21 @@ def _check_gate_surface(failures: list[str], base: str) -> None:
         return
     current = json.loads((REPO_ROOT / "scripts/release-legs.json").read_text())
     failures.extend(gate_surface.check_not_removed(base_declared, current))
+    _check_audit_baseline(failures, base)
+
+
+def _check_audit_baseline(failures: list[str], base: str) -> None:
+    path = "scripts/ui/audit-baseline.json"
+    try:
+        # Absent on the base only for the change that introduces it.
+        if not _git_names("ls-tree", "--name-only", base, "--", path):
+            return
+        before = json.loads(gate_surface.expected_from_base(base, path, REPO_ROOT))
+    except (GitReadError, RuntimeError, ValueError) as exc:
+        failures.append(f"the audit baseline cannot be checked against {base}: {exc}")
+        return
+    current = json.loads((REPO_ROOT / path).read_text())
+    failures.extend(gate_surface.check_baseline_not_grown(before, current))
 
 
 # A gate in the tag-triggered publish workflow can only fail after an immutable
@@ -1115,7 +1130,10 @@ def _check_readme_runtime_claim(failures: list[str]) -> None:
     claims = []
     for label, pattern in (
         ("Requires line", r"^- \*\*Requires:\*\*.*$"),
-        ("release paragraph", r"^The `[0-9.]+` release (?:candidate )?(?:requires|is tested on) .*$"),
+        (
+            "release paragraph",
+            r"^The `[0-9.]+` release (?:candidate )?(?:requires|is tested on) .*$",
+        ),
         ("current release row", r"^\| `v26[0-9.]*` \|.*$"),
     ):
         match = re.search(pattern, text, re.MULTILINE)

@@ -1,0 +1,20 @@
+{
+  "rules": {
+    "color-contrast": "btn-primary|comments-input|docs/reference/markdown",
+    "label-content-name-mismatch": "Open user menu",
+    "landmark-one-main": ".",
+    "region": ".",
+    "empty-table-header": "aria-label=\"Actions\"",
+    "link-name": "sort=actions",
+    "heading-order": "<h5 class=\"card-header",
+    "button-name": "data-bs-toggle=\"dropdown\">\\s*<i class=\"mdi mdi-chevron-down"
+  },
+  "overflow390": [
+    "/plugins/forward/drift-policy/import/",
+    "/plugins/forward/change-policy/import/",
+    "/plugins/forward/change-validation-policy/import/",
+    "/plugins/forward/change-validation-policy/N/",
+    "/plugins/forward/change-validation-policy/N/changelog/",
+    "/plugins/forward/change-validation-policy/N/journal/"
+  ]
+}
