@@ -55,3 +55,6 @@ file list change in their own commit, read separately.
 The device analysis list links its blast radius to the analysis page.
 It also excuses the three change validation policy pages at 390 px: NetBox's
 page header prints the model's full name, which does not wrap.
+It also repairs two failures already on main: black formatting in the harness
+check and its test, and a README intro test that only accepted the release
+candidate wording after 26.12.0 was promoted.

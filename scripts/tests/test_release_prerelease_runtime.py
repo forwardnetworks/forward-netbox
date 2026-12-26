@@ -25,10 +25,12 @@ class CandidateIntroTest(unittest.TestCase):
                 candidate = release.set_release_intro_text(
                     text, version, candidate=True
                 )
-                self.assertEqual(candidate, text)
                 promoted = release.set_release_intro_text(
                     text, version, candidate=False
                 )
+                # The tree holds the candidate wording before the release and the
+                # promoted wording after it; anything else is a hand edit.
+                self.assertIn(text, (candidate, promoted))
                 line = next(x for x in promoted.splitlines() if "release history" in x)
                 self.assertIn(f"The `{version}` release is tested on NetBox", line)
                 self.assertNotIn("candidate", line)

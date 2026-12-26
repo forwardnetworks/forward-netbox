@@ -1130,7 +1130,10 @@ def _check_readme_runtime_claim(failures: list[str]) -> None:
     claims = []
     for label, pattern in (
         ("Requires line", r"^- \*\*Requires:\*\*.*$"),
-        ("release paragraph", r"^The `[0-9.]+` release (?:candidate )?(?:requires|is tested on) .*$"),
+        (
+            "release paragraph",
+            r"^The `[0-9.]+` release (?:candidate )?(?:requires|is tested on) .*$",
+        ),
         ("current release row", r"^\| `v26[0-9.]*` \|.*$"),
     ):
         match = re.search(pattern, text, re.MULTILINE)

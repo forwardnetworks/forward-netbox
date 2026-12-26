@@ -22,13 +22,13 @@ class ReadmeRuntimeClaimTest(unittest.TestCase):
     def failures(self, label, netbox="4.8.0-beta1", verb="is tested on"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "README.md").write_text(README.format(label=label, netbox=netbox, verb=verb))
+            (root / "README.md").write_text(
+                README.format(label=label, netbox=netbox, verb=verb)
+            )
             found = []
             with (
                 patch.object(check_harness, "REPO_ROOT", root),
-                patch.object(
-                    check_harness, "_tested_netbox_version", lambda: "4.8.0"
-                ),
+                patch.object(check_harness, "_tested_netbox_version", lambda: "4.8.0"),
                 patch.object(check_harness, "_tested_runtime_value", RUNTIME.get),
             ):
                 check_harness._check_readme_runtime_claim(found)
