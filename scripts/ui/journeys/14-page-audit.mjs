@@ -7,14 +7,28 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { h } from "../lib.mjs";
 
+// Add pages are reached through the menu links, so only list pages are seeded here.
 const SEEDS = [
   "source", "sync", "ingestion", "ingestion-issue", "validation-run", "drift-policy",
   "nqe-map", "change", "change-policy", "change-validation-policy",
   "change-validation-run", "device-analysis",
-// Add pages are reached through the menu links, so only the models that have one.
-].map((name) => `/plugins/forward/${name}/`);
-// Not pages: these answer with a file.
-const SKIP = /delete|logout|bundle|export|download|\.json|\.csv|source-health|data-file-health|query-drift/;
+].map((name) => `/plugins/forward/${name}/`).concat(
+  // Add forms that are linked only with a parent in the query string, or not at all.
+  ["change-policy-rule", "change-criterion", "change-approval-rule", "change-validation-rule"]
+    .map((name) => `/plugins/forward/${name}/add/`),
+);
+// Every one of these must have been visited, so a lost link or object is noticed.
+const EXPECTED = [
+  ...["source", "sync", "nqe-map", "drift-policy", "change", "change-policy", "change-validation-policy"]
+    .flatMap((name) => [`${name}/`, `${name}/add/`, `${name}/N/`]),
+  ...["ingestion", "ingestion-issue", "validation-run", "change-validation-run", "device-analysis"]
+    .flatMap((name) => [`${name}/`, `${name}/N/`]),
+  ...["change-policy-rule", "change-criterion", "change-approval-rule", "change-validation-rule"]
+    .map((name) => `${name}/add/`),
+  "sync/N/delete/",
+].map((tail) => `/plugins/forward/${tail}`);
+// Downloads, and delete confirmations (NetBox's own page, except the sync's).
+const SKIP = /(?<!sync\/\d+\/)delete|logout|bundle|export|download|\.json|\.csv|source-health|data-file-health|query-drift/;
 const shape = (p) => p.replace(/\/\d+(?=\/|$)/g, "/N");
 
 export default {
@@ -81,7 +95,9 @@ export default {
       if (!usedOverflow.has(page)) failures.push(`baseline overflow no longer needed: ${page}`);
     }
     writeFileSync(path.join(h.artifactDir, "page-audit.json"), JSON.stringify({ report, failures }, null, 1));
-    h.assert(seen.size >= SEEDS.length, "the crawl visited fewer pages than it was seeded with");
+    for (const page of EXPECTED) {
+      if (!seen.has(page)) failures.push(`not visited: ${page}`);
+    }
     h.assert(!failures.length, `${failures.length} page audit failures:\n${failures.slice(0, 30).join("\n")}`);
     evidence.checks.push(`${seen.size} plugin pages pass axe and fit 390px, apart from the NetBox baseline`);
   },

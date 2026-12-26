@@ -20,12 +20,14 @@ labels, the site rules widget, the UI harness (a new required journey), the
 
 One filter draws every stored summary. `page-audit` crawls the plugin pages and
 fails on any finding not listed in `scripts/ui/audit-baseline.json`, and on any
-listed entry that no longer happens. The baseline holds only what NetBox's own
-templates fail.
+listed entry that no longer happens. The baseline holds NetBox's own theme and
+markup findings (described below), and `check_harness` refuses any addition to
+it compared with the base branch.
 
 Gate changes, in their own commit and for separate review:
 `required-journeys.txt` and `release-legs.json` gain `page-audit`;
-`audit-baseline.json` becomes a gate file. In the feature commit,
+`audit-baseline.json` becomes a gate file, and the harness check compares it
+with the base so it can only shrink. In the feature commit,
 `test_bundle_label_index.py` matches the new include name and ignores generated
 summary rows, and journey 02 reads the setting's label instead of its raw key.
 
