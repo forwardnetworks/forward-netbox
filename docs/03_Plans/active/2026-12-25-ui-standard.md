@@ -46,3 +46,6 @@ Revert the commits. Nothing stored changes.
 - NetBox's look, not the Forma component library (the pages are server
   rendered inside NetBox).
 - Progress stays as NetBox's percentage bars for now (issue 75).
+
+The audit baseline, the required journey list, the release legs and the gate
+file list change in their own commit, read separately.

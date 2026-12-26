@@ -29,6 +29,7 @@ GATE_FILES = frozenset(
         "scripts/gate_surface.py",
         "scripts/release-legs.json",
         "scripts/ui/required-journeys.txt",
+        "scripts/ui/audit-baseline.json",
         ".github/workflows/release.yml",
         ".pre-commit-config.yaml",
     }
