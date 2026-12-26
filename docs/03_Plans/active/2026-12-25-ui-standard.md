@@ -58,3 +58,4 @@ page header prints the model's full name, which does not wrap.
 It also repairs two failures already on main: black formatting in the harness
 check and its test, and a README intro test that only accepted the release
 candidate wording after 26.12.0 was promoted.
+Each README intro must match the wording its own release table calls for.

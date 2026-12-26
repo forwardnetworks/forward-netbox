@@ -28,13 +28,17 @@ class CandidateIntroTest(unittest.TestCase):
                 promoted = release.set_release_intro_text(
                     text, version, candidate=False
                 )
-                # The tree holds the candidate wording before the release and the
-                # promoted wording after it; anything else is a hand edit.
-                self.assertIn(text, (candidate, promoted))
+                # The file's own release table says which of the two it must be.
+                row = next(
+                    x for x in text.splitlines() if x.startswith(f"| `v{version}` |")
+                )
+                self.assertEqual(
+                    text, candidate if "| Release candidate;" in row else promoted
+                )
                 line = next(x for x in promoted.splitlines() if "release history" in x)
                 self.assertIn(f"The `{version}` release is tested on NetBox", line)
                 self.assertNotIn("candidate", line)
-        self.assertGreater(found, 0)
+        self.assertEqual(found, len(INTRO_FILES))
 
 
 class RecordedRuntimeTest(unittest.TestCase):
